@@ -2,5 +2,11 @@
 name = "mint"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
 
 [dependencies]
+rodio = "0.21"
+rand = "0.8"
