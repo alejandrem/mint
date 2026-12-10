@@ -1,34 +1,87 @@
-&lt;div align=&quot;center&quot;&gt;
-
 # Mint
 
-**Mint Asistente de escritorio por voz y espacio de trabajo local, construido en Rust.**
+Reproductor de musica local y control de fondos de escritorio, escrito en Rust. La interfaz actual es de consola; `src/main.rs` enruta los comandos hacia los modulos de cada area.
 
-*Controla tu música local, cambia tu fondo de pantalla, gestiona tareas y escribe notas en Markdown al estilo Obsidian con una sola llamada: `«Mint»`.*
+## Requisitos
 
----
+- Rust y Cargo (stable).
+- Windows para cambiar el fondo del escritorio.
+- Lite Wallpaper instalado para fondos WebP y videos. Mint detecta `LiteWallpaper.Runtime.exe` junto al programa o en `%LOCALAPPDATA%\Programs\LiteWallpaper`. Tambien puedes indicar la ruta con `MINT_LITE_WALLPAPER_RUNTIME`.
 
-## Qué incluye Mint
+## Comandos esenciales
 
-Mint reúne en un solo programa rápido y ligero (compilado en **Rust**) herramientas diarias de productividad junto a un asistente personal activado por voz:
+Desde la raiz del proyecto:
 
-- **Música local:** Reproduce, pausa y controla tu biblioteca de audio almacenada directamente en tu computador.
-- **Fondo de pantalla:** Cambia y administra el wallpaper de tu escritorio desde Mint o mediante comandos de voz.
-- **Administrador de tareas:** Crea y organiza pendientes con su título y una descripción clara para cada tarea.
-- **Notas Markdown:** Escribe y gestiona tus apuntes en archivos `.md` locales al estilo Obsidian.
-- **Asistente personal (`«Mint»`):** Despierta al asistente en tu dispositivo diciendo **`Mint`** y dale órdenes en lenguaje natural, funcionando con un **modelo local** o conectado a una **API**.
+```powershell
+# Reproducir una carpeta, incluidas sus subcarpetas
+cargo run -- music "C:\Users\aleja\OneDrive\Music"
 
----
+# Reproducir un archivo individual
+cargo run -- music "C:\Users\aleja\OneDrive\Music\cancion.mp3"
 
----
+# Cambiar el fondo
+cargo run -- wallpaper "C:\Users\aleja\Pictures\fondo.png"
+cargo run -- wallpaper "C:\Users\aleja\Videos\fondo.mp4"
 
-## Asistente dual: Modo Local vs. Modo API
+# Restaurar el fondo desde Lite Wallpaper
+cargo run -- restore-wallpaper
 
-| Aspecto | Modo Local | Modo API |
-| :--- | :--- | :--- |
-| **Privacidad** | Todo se procesa dentro de tu computador | Las peticiones se envían al proveedor de la API |
-| **Internet** | Funciona 100 % offline | Requiere conexión activa a internet |
-| **Recursos** | Depende de la RAM, CPU o VRAM de tu equipo | Consumo mínimo en tu máquina |
-| **Configuración** | Ruta o servidor del modelo local | API Key y modelo en tu configuración |
+# Ejecutar verificaciones
+cargo test
+cargo fmt --all -- --check
+```
 
----
+Mientras corre el reproductor, escribe un comando y presiona Enter:
+
+| Comando | Accion |
+| --- | --- |
+| `play` / `pause` | Reanudar o pausar |
+| `siguiente` / `anterior` | Cambiar de pista |
+| `aleatorio on` / `aleatorio off` | Mezclar pistas pendientes o devolverlas al orden por ruta |
+| `volume 0` a `volume 200` | Ajustar el volumen |
+| `quit` | Cerrar el reproductor |
+
+El reproductor reconoce MP3, WAV, OGG, FLAC, AIFF, AIF y M4A. Escanea carpetas de forma recursiva y tambien acepta un archivo individual.
+
+Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. WebP y videos (`.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.avi`, `.wmv`) usan Lite Wallpaper.
+
+## Estructura
+
+```text
+src/
+|-- main.rs                    # Entrada general del programa
+|-- app.rs                     # Comandos de consola y coordinacion
+|-- lib.rs                     # Modulos publicos
+|-- musica/
+|   |-- mod.rs                 # API de musica
+|   |-- scanner.rs             # Busqueda y filtros de archivos de audio
+|   |-- player.rs              # Salida, volumen, play/pause y controles
+|   |-- player_tests.rs        # Pruebas unitarias del reproductor
+|   |-- playlist.rs            # Orden, historial, anterior/siguiente y aleatorio
+|   `-- playlist_tests.rs      # Pruebas unitarias de la lista
+`-- fondos/
+    |-- mod.rs                 # API de fondos
+    |-- windows.rs             # Seleccion y aplicacion en Windows
+    |-- windows_tests.rs       # Pruebas unitarias de formatos
+    `-- lite_wallpaper.rs      # Integracion con Lite Wallpaper
+
+tests/
+|-- music_flow.rs              # Escaneo de biblioteca
+|-- music_playback_flow.rs     # Flujo de navegacion de pistas
+`-- wallpaper_flow.rs          # Flujo y ruteo de fondos
+
+.github/workflows/ci.yml       # Formato y pruebas en Windows/Linux
+```
+
+## Funcionamiento
+
+`main.rs` delega a `app.rs`. `music` escanea la ruta y crea una lista; `Player` la envia al dispositivo de audio y procesa los controles de consola. `Playlist` conserva el historial para que cambiar el modo aleatorio no reinicie la pista actual.
+
+`wallpaper` valida la ruta y el formato, y envia el archivo al backend correspondiente. El E2E usa un destino simulado para comprobar la seleccion y el ruteo sin reemplazar el fondo del equipo durante las pruebas.
+
+## CI
+
+GitHub Actions ejecuta `cargo fmt --all -- --check` y `cargo test --locked --all-targets` en Windows y Ubuntu para cada push y pull request.
+
+## LISCENCE 
+APACHE 2.0
