@@ -1,46 +1,46 @@
-use super::{MusicLibrary, Track};
-use rand::seq::SliceRandom;
+use super::{MusicLibrary, Playlist, Track};
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink};
-use std::fs::File;
-use std::io;
-use std::path::Path;
+use std::{fs::File, io, path::Path};
 
 pub struct Player {
     _stream: OutputStream,
     sink: Sink,
-    tracks: Vec<Track>,
+    playlist: Playlist,
     volume: f32,
-    shuffled: bool,
 }
 
 impl Player {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let stream = OutputStreamBuilder::open_default_stream()?;
+        let mut stream = OutputStreamBuilder::open_default_stream()?;
+        stream.log_on_drop(false);
         let sink = Sink::connect_new(stream.mixer());
         Ok(Self {
             _stream: stream,
             sink,
-            tracks: Vec::new(),
+            playlist: Playlist::default(),
             volume: 1.0,
-            shuffled: false,
         })
     }
 
     pub fn load_folder(&mut self, folder: impl AsRef<Path>) -> io::Result<usize> {
-        self.tracks = MusicLibrary::scan(folder)?.into_tracks();
-        self.queue_tracks()?;
-        Ok(self.tracks.len())
+        self.playlist = Playlist::new(MusicLibrary::scan(folder)?.into_tracks());
+        self.sink.clear();
+        self.load_current()?;
+        Ok(self.playlist.track_count())
     }
 
-    fn queue_tracks(&self) -> io::Result<()> {
-        self.sink.clear();
-        let tracks = ordered_tracks(&self.tracks, self.shuffled);
-        for track in tracks {
-            let file = File::open(track.0)?;
-            let decoder = Decoder::try_from(file).map_err(io::Error::other)?;
-            self.sink.append(decoder);
+    fn load_current(&self) -> io::Result<()> {
+        if let Some(track) = self.playlist.current() {
+            self.append_track(track)?;
+            self.sink.set_volume(self.volume);
+            self.sink.play();
         }
-        self.sink.set_volume(self.volume);
+        Ok(())
+    }
+
+    fn append_track(&self, track: &Track) -> io::Result<()> {
+        let decoder = Decoder::try_from(File::open(&track.0)?).map_err(io::Error::other)?;
+        self.sink.append(decoder);
         Ok(())
     }
 
@@ -52,8 +52,34 @@ impl Player {
     }
 
     pub fn set_shuffle(&mut self, enabled: bool) -> io::Result<()> {
-        self.shuffled = enabled;
-        self.queue_tracks()
+        self.playlist.set_random(enabled);
+        Ok(())
+    }
+
+    pub fn next(&mut self) -> io::Result<bool> {
+        if self.playlist.next().is_none() {
+            return Ok(false);
+        }
+        self.sink.clear();
+        self.load_current()?;
+        Ok(true)
+    }
+
+    pub fn previous(&mut self) -> io::Result<bool> {
+        if self.playlist.previous().is_none() {
+            return Ok(false);
+        }
+        self.sink.clear();
+        self.load_current()?;
+        Ok(true)
+    }
+
+    pub fn advance_if_finished(&mut self) -> io::Result<()> {
+        if self.sink.empty() && self.playlist.advance_after_finish().is_some() {
+            self.sink.clear();
+            self.load_current()?;
+        }
+        Ok(())
     }
 
     pub fn set_volume(&mut self, percent: u16) -> Result<(), &'static str> {
@@ -69,7 +95,7 @@ impl Player {
         self.sink.is_paused()
     }
     pub fn track_count(&self) -> usize {
-        self.tracks.len()
+        self.playlist.track_count()
     }
 }
 
@@ -78,14 +104,6 @@ fn volume_gain(percent: u16) -> Result<f32, &'static str> {
         return Err("el volumen debe estar entre 0 y 200");
     }
     Ok(f32::from(percent) / 100.0)
-}
-
-fn ordered_tracks(tracks: &[Track], shuffled: bool) -> Vec<Track> {
-    let mut ordered = tracks.to_vec();
-    if shuffled {
-        ordered.shuffle(&mut rand::thread_rng());
-    }
-    ordered
 }
 
 fn set_paused(sink: &Sink, paused: bool) {
@@ -97,34 +115,5 @@ fn set_paused(sink: &Sink, paused: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn volume_converts_percent_to_gain() {
-        assert_eq!(volume_gain(0), Ok(0.0));
-        assert_eq!(volume_gain(100), Ok(1.0));
-        assert_eq!(volume_gain(200), Ok(2.0));
-    }
-
-    #[test]
-    fn volume_rejects_values_over_limit() {
-        assert!(volume_gain(201).is_err());
-    }
-
-    #[test]
-    fn shuffle_can_be_enabled_and_disabled() {
-        let tracks = vec![Track("a.mp3".into()), Track("b.mp3".into())];
-        assert_eq!(ordered_tracks(&tracks, false), tracks);
-        assert_eq!(ordered_tracks(&tracks, true).len(), 2);
-    }
-
-    #[test]
-    fn playback_state_can_be_paused_and_resumed() {
-        let (sink, _queue) = Sink::new();
-        set_paused(&sink, true);
-        assert!(sink.is_paused());
-        set_paused(&sink, false);
-        assert!(!sink.is_paused());
-    }
-}
+#[path = "player_tests.rs"]
+mod tests;

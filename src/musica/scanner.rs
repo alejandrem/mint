@@ -13,6 +13,17 @@ pub struct MusicLibrary {
 impl MusicLibrary {
     pub fn scan(folder: impl AsRef<Path>) -> io::Result<Self> {
         let root = folder.as_ref();
+        if root.is_file() {
+            if !Self::is_audio(root) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "archivo no compatible",
+                ));
+            }
+            return Ok(Self {
+                tracks: vec![Track(root.to_path_buf())],
+            });
+        }
         if !root.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -86,6 +97,14 @@ mod tests {
     #[test]
     fn missing_folder_returns_error() {
         assert!(MusicLibrary::scan("this-folder-does-not-exist").is_err());
+    }
+
+    #[test]
+    fn accepts_a_single_audio_file() {
+        let path = fixture().join("song.MP3");
+        let library = MusicLibrary::scan(&path).unwrap();
+        assert_eq!(library.tracks(), &[Track(path.clone())]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
