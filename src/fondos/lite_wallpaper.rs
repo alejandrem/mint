@@ -12,7 +12,7 @@ pub fn set_image(path: &Path) -> io::Result<()> {
 
 pub fn set_video(path: &Path) -> io::Result<()> {
     let runtime = runtime_path()?;
-    let poster = std::env::temp_dir().join(format!("mint-wallpaper-{}.png", std::process::id()));
+    let poster = std::env::temp_dir().join("mint-wallpaper-poster.png");
     make_poster(&runtime, path, &poster)?;
     let mut command = Command::new(runtime);
     command
