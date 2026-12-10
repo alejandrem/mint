@@ -45,6 +45,10 @@ El reproductor reconoce MP3, WAV, OGG, FLAC, AIFF, AIF y M4A. Escanea carpetas d
 
 Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. WebP y videos (`.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.avi`, `.wmv`) usan Lite Wallpaper.
 
+### Limite de restauracion de fondos estaticos
+
+Las imagenes aplicadas directamente con la API de Windows no se guardan en la configuracion de Lite Wallpaper. Por eso `restore-wallpaper` puede detener/restaurar un fondo vivo administrado por Lite Wallpaper, pero no deshace una imagen estatica ni recupera la imagen previa o el fondo original de Windows. Aplica otra imagen para cambiar ese fondo.
+
 ## Estructura
 
 ```text
@@ -68,7 +72,13 @@ src/
 tests/
 |-- music_flow.rs              # Escaneo de biblioteca
 |-- music_playback_flow.rs     # Flujo de navegacion de pistas
-`-- wallpaper_flow.rs          # Flujo y ruteo de fondos
+|-- wallpaper.rs               # Integracion de pruebas de fondos
+`-- wallpaper/
+    |-- flow.rs                 # Formatos admitidos y ruteo
+    `-- static_replacement.rs   # Transicion de video a imagen
+
+docs/
+`-- bugs resueltos.md          # Incidentes y correcciones conocidas
 
 .github/workflows/ci.yml       # Formato y pruebas en Windows/Linux
 ```

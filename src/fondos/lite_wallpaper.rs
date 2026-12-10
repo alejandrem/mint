@@ -87,11 +87,29 @@ fn runtime_candidates() -> Vec<PathBuf> {
 }
 
 pub fn restore() -> io::Result<()> {
-    let status = Command::new(runtime_path()?).arg("--restore").status()?;
+    let status = restore_runtime(&runtime_path()?)?;
     if !status.success() {
         return Err(io::Error::other(
             "Lite Wallpaper no pudo restaurar el fondo",
         ));
     }
     Ok(())
+}
+
+pub fn restore_if_available() -> io::Result<()> {
+    let runtime = match runtime_path() {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !restore_runtime(&runtime)?.success() {
+        return Err(io::Error::other(
+            "Lite Wallpaper no pudo detener el fondo activo",
+        ));
+    }
+    Ok(())
+}
+
+fn restore_runtime(runtime: &Path) -> io::Result<std::process::ExitStatus> {
+    Command::new(runtime).arg("--restore").status()
 }
