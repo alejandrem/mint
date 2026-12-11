@@ -64,7 +64,9 @@ struct WindowsTarget;
 
 impl WallpaperTarget for WindowsTarget {
     fn restore_live(&mut self) -> io::Result<()> {
-        super::runtime::stop_if_running()
+        super::runtime::stop_if_running()?;
+        super::runtime::clear_video_wallpaper();
+        Ok(())
     }
     fn set_image(&mut self, path: &Path) -> io::Result<()> {
         set_static_image(path)
@@ -76,7 +78,8 @@ impl WallpaperTarget for WindowsTarget {
         Ok(())
     }
     fn set_video(&mut self, path: &Path) -> io::Result<()> {
-        super::runtime::start(path)
+        super::runtime::start(path)?;
+        super::runtime::save_video_wallpaper(path)
     }
 }
 

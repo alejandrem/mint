@@ -3,7 +3,11 @@ use std::{io, path::Path};
 mod desktop_layout;
 mod display;
 mod dpi_awareness;
+mod persistence;
 pub use dpi_awareness::initialize as initialize_dpi_awareness;
+pub(crate) use persistence::{
+    autostart_status, clear_video_wallpaper, load_video_wallpaper, save_video_wallpaper,
+};
 
 const RUNTIME_ARG: &str = "__mint_wallpaper_runtime";
 
