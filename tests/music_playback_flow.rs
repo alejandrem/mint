@@ -38,7 +38,7 @@ fn complete_track_navigation_and_random_mode_flow() {
         .collect();
     assert_eq!(player.current(), Some(&ordered[0]));
     assert_eq!(player.previous(), Some(&ordered[0]));
-    assert_eq!(player.next(), Some(&ordered[1]));
+    assert_eq!(player.next_track(), Some(&ordered[1]));
     assert_eq!(player.advance_after_finish(), Some(&ordered[2]));
     let history = player.order()[..3].to_vec();
     player.set_random(true);
@@ -49,16 +49,16 @@ fn complete_track_navigation_and_random_mode_flow() {
     assert_eq!(player.order(), random_order);
     let fourth = player.advance_after_finish().unwrap().clone();
     assert!(ordered[3..].contains(&fourth));
-    let fifth = player.next().unwrap().clone();
+    let fifth = player.next_track().unwrap().clone();
     assert_ne!(fourth, fifth);
-    assert!(player.next().is_none());
+    assert!(player.next_track().is_none());
     assert!(player.advance_after_finish().is_none());
     assert_eq!(player.previous(), Some(&fourth));
     player.set_random(false);
     assert!(!player.is_random());
     assert_eq!(player.current(), Some(&fourth));
-    assert_eq!(player.next(), Some(&fifth));
-    assert!(player.next().is_none());
+    assert_eq!(player.next_track(), Some(&fifth));
+    assert!(player.next_track().is_none());
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -66,7 +66,7 @@ fn complete_track_navigation_and_random_mode_flow() {
 fn empty_and_single_track_flow_has_safe_navigation_edges() {
     let empty_dir = music_fixture(&["readme.txt"]);
     let mut empty = Playlist::new(MusicLibrary::scan(&empty_dir).unwrap().into_tracks());
-    assert!(empty.next().is_none());
+    assert!(empty.next_track().is_none());
     assert!(empty.previous().is_none());
     empty.set_random(true);
     assert!(empty.current().is_none());
@@ -76,7 +76,7 @@ fn empty_and_single_track_flow_has_safe_navigation_edges() {
     let one = MusicLibrary::scan(&one_dir).unwrap().into_tracks();
     let mut single = Playlist::new(one.clone());
     assert_eq!(single.current(), one.first());
-    assert!(single.next().is_none());
+    assert!(single.next_track().is_none());
     assert_eq!(single.previous(), one.first());
     single.set_random(true);
     assert_eq!(single.current(), one.first());

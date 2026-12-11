@@ -17,6 +17,7 @@ pub enum Operation {
 pub struct FakeDesktop {
     pub operations: Vec<Operation>,
     pub fail_restore: bool,
+    pub live_video: bool,
 }
 
 impl FakeDesktop {
@@ -44,6 +45,7 @@ impl WallpaperTarget for FakeDesktop {
         if self.fail_restore {
             return Err(io::Error::other("restore failed"));
         }
+        self.live_video = false;
         Ok(())
     }
     fn set_image(&mut self, path: &Path) -> io::Result<()> {
@@ -53,6 +55,7 @@ impl WallpaperTarget for FakeDesktop {
         self.record(Operation::WebImage(path.into()))
     }
     fn set_video(&mut self, path: &Path) -> io::Result<()> {
+        self.live_video = true;
         self.record(Operation::Video(path.into()))
     }
 }
@@ -85,7 +88,7 @@ fn all_supported_formats_route_to_their_backend() {
         let expected = match kind {
             MediaKind::Image => vec![Operation::Restore, Operation::Image(file)],
             MediaKind::WebImage => vec![Operation::Restore, Operation::WebImage(file)],
-            MediaKind::Video => vec![Operation::Video(file)],
+            MediaKind::Video => vec![Operation::Restore, Operation::Video(file)],
         };
         assert!(desktop.operations.ends_with(&expected));
     }
