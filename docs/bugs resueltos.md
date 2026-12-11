@@ -61,3 +61,19 @@ El smoke test de video recibía `el runtime de Mint terminó al iniciar (exit co
 ### Correccion
 
 El smoke test ahora invoca el ejecutable real mediante `CARGO_BIN_EXE_mint` tanto para `wallpaper` como para `restore-wallpaper`. La restauración se intenta incluso si falla el comando de inicio.
+
+## Callback COM migrado a #[implement] y auditoría unsafe (issue #20)
+
+### Antes
+
+`wallpaper_callback.rs` era COM hecho a mano: vtable estática, `QueryInterface`/`AddRef`/`Release` propios con `fetch_sub(Release)` sin barrera `Acquire` antes de liberar el objeto al llegar a cero.
+
+### Revisión y corrección
+
+- El callback migró al atributo `#[implement(IMFPMediaPlayerCallback)]` del crate `windows` (feature `implement`): la vtable, el conteo de referencias y QueryInterface los genera el crate con ordenación correcta. Ya no hay `Box::into_raw`/`from_raw` manuales ni ownership artesanal.
+- El único `unsafe` restante en el archivo es desreferenciar el `MFP_EVENT_HEADER` dentro de `OnMediaPlayerEvent`, con guarda de nulo y comentario `SAFETY:` (por contrato de MF el header es válido durante la llamada).
+- Tests unitarios verifican que el objeto generado responde QueryInterface por `IUnknown` y por `IMFPMediaPlayerCallback` conservando identidad, y que un evento nulo no crashea el handler.
+- Toda la superficie `unsafe` restante vive en `src/fondos/runtime/`, cada bloque con su comentario `SAFETY:` de invariantes (ownership de handles, buffers locales durante llamadas síncronas, hilo apartamento COM). Excepciones documentadas fuera del runtime: `set_static_image()` en `fondos/windows.rs` y la lectura de batería en `miniconsultas/bateria`, ambas con su `SAFETY:`.
+- La creación de la ventana del fondo ahora verifica `IsWindowVisible` tras mostrarla y falla con error claro si no quedó visible; si no hay capa válida del escritorio, el error ocurre antes de crear ventana alguna y el fondo estático previo se conserva (sin póster extraído; queda como mejora futura).
+
+La verificación visual en escritorio real sigue el checklist de `docs/smoke-wallpaper.md`.
