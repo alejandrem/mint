@@ -30,7 +30,9 @@ impl WallpaperTarget for WindowsTarget {
     }
     fn set_web_image(&mut self, path: &Path) -> io::Result<()> {
         let bitmap = super::webp::convert_to_bitmap(path)?;
-        set_static_image(&bitmap)
+        set_static_image(&bitmap)?;
+        super::webp::remove_stale_bitmaps(&bitmap);
+        Ok(())
     }
     fn set_video(&mut self, path: &Path) -> io::Result<()> {
         super::runtime::start(path)
@@ -45,26 +47,14 @@ pub fn apply_with(path: impl AsRef<Path>, target: &mut impl WallpaperTarget) -> 
             "no existe el archivo",
         ));
     }
-    match media_kind(file)? {
-        MediaKind::Image => apply_image(file, target),
-        MediaKind::WebImage => apply_web_image(file, target),
-        MediaKind::Video => apply_video(file, target),
+    let absolute = std::path::absolute(file)?;
+    let kind = media_kind(&absolute)?;
+    target.restore_live()?;
+    match kind {
+        MediaKind::Image => target.set_image(&absolute),
+        MediaKind::WebImage => target.set_web_image(&absolute),
+        MediaKind::Video => target.set_video(&absolute),
     }
-}
-
-fn apply_video(file: &Path, target: &mut impl WallpaperTarget) -> io::Result<()> {
-    target.restore_live()?;
-    target.set_video(file)
-}
-
-fn apply_image(file: &Path, target: &mut impl WallpaperTarget) -> io::Result<()> {
-    target.restore_live()?;
-    target.set_image(file)
-}
-
-fn apply_web_image(file: &Path, target: &mut impl WallpaperTarget) -> io::Result<()> {
-    target.restore_live()?;
-    target.set_web_image(file)
 }
 
 fn media_kind(path: &Path) -> io::Result<MediaKind> {
@@ -106,22 +96,19 @@ pub enum MediaKind {
 #[cfg(windows)]
 fn set_static_image(path: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
     };
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let ok = unsafe {
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
         SystemParametersInfoW(
             SPI_SETDESKWALLPAPER,
             0,
-            wide.as_ptr() as *mut _,
+            Some(wide.as_mut_ptr().cast()),
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
     }
-    Ok(())
+    .map_err(|error| io::Error::other(error.to_string()))
 }
 
 #[cfg(not(windows))]
