@@ -19,3 +19,31 @@ Si no hay ningun video activo, la restauracion previa no hace nada y las imagene
 ### Limite conocido
 
 `SystemParametersInfoW` cambia el fondo estatico de Windows, pero Mint no conserva una copia del fondo anterior. Por eso `restore-wallpaper` no puede recuperar automaticamente la imagen estatica previa ni el fondo original de Windows. Solo detiene el video y deja visible el fondo estatico que estaba debajo.
+
+## Operaciones de wallpaper concurrentes
+
+### Sintoma
+
+Una restauracion o un cambio a imagen que coincidiera con el arranque de un video podia enviar la señal global de parada al runtime que apenas estaba iniciando. Los nombres fijos de los eventos de Windows también permitían que dos procesos compitieran por el mismo protocolo.
+
+### Causa
+
+El mutex original cubria el arranque de video, pero `restore-wallpaper` y los cambios a fondos estaticos no lo adquirian. Esas rutas podían señalar `STOP_EVENT` mientras el otro proceso esperaba la confirmación de inicio.
+
+### Correccion
+
+Todas las operaciones públicas de wallpaper (`apply` para imagen, WebP o video, y `restore`) adquieren el mismo mutex antes de enviar señales y lo mantienen durante toda la operación. Una operación concurrente se rechaza sin tocar el runtime ni aplicar un fondo, e indica que se intente de nuevo en 10 segundos.
+
+### Verificacion
+
+Las pruebas comprueban la exclusión del mutex entre procesos, que se pueda volver a adquirir al liberar el primero, y que una imagen o restauración rechazada no llegue a detener un video en proceso de inicio.
+
+## Recursos del runtime de video ante errores
+
+### Sintoma
+
+Si el runtime fallaba después de inicializar COM o Media Foundation, podía salir sin liberar el reproductor, la ventana, el evento o la inicialización COM.
+
+### Correccion
+
+Guardas RAII liberan el reproductor, ventana, Media Foundation, evento y COM al salir tanto por éxito como por error. El bucle de mensajes también devuelve el error de `GetMessageW` para activar la limpieza normal.

@@ -1,6 +1,7 @@
-# Mint
+<h1 align="center">Mint</h1>
 
-Reproductor de musica local y control de fondos de escritorio, escrito en Rust. La interfaz actual es de consola; `src/main.rs` enruta los comandos hacia los modulos de cada area.
+<p align="center">Reproductor de música local y fondos animados para Windows, escrito en Rust.</p>
+<p align="center"><code>Interfaz de consola</code> · <code>Windows 10/11 para video</code> · <code>Licencia Apache-2.0</code></p>
 
 ## Requisitos
 
@@ -27,7 +28,7 @@ cargo run -- wallpaper "C:\Users\aleja\Videos\fondo.mp4"
 cargo run -- restore-wallpaper
 
 # Ejecutar verificaciones
-cargo test
+cargo test --locked --all-targets
 cargo fmt --all -- --check
 ```
 
@@ -42,6 +43,49 @@ Mientras corre el reproductor, escribe un comando y presiona Enter:
 | `quit` | Cerrar el reproductor |
 
 El reproductor reconoce MP3, WAV, OGG, FLAC, AIFF, AIF y M4A. Escanea carpetas de forma recursiva y tambien acepta un archivo individual.
+
+## Pruebas y comprobación de audio/video
+
+La CI ejecuta `cargo test --locked --all-targets` en Windows y Linux. Una prueba unitaria carga el MP3 sintético, consume muestras decodificadas desde la cola y verifica que una pista MP3 inválida se omita con un aviso. Usa `Sink::new()` sin abrir un dispositivo de audio, así que no necesita altavoces ni hardware de sonido.
+
+<div align="center">
+  <strong>La CI comprueba decodificación y ciclo de vida; no puede certificar sonido audible ni presentación visual.</strong>
+</div>
+
+<details>
+<summary><strong>Smoke test manual de audio</strong></summary>
+
+En Windows, conecta un dispositivo de audio y ejecuta:
+
+```powershell
+cargo run -- music .\tests\fixtures\audio
+```
+
+En la consola del reproductor, prueba `pause`, `play`, `volume 50` y `quit`. El fixture es un tono sintético corto; vuelve a ejecutar el comando si termina antes de probar los controles.
+
+</details>
+
+<details>
+<summary><strong>Smoke test manual de video en Windows</strong></summary>
+
+Ejecuta el video y, al terminar de revisarlo, restaura el fondo:
+
+```powershell
+cargo run -- wallpaper .\tests\fixtures\video\sample.mp4
+cargo run -- restore-wallpaper
+```
+
+También hay un smoke test automatizado contra el runtime y escritorio reales de Windows. Está ignorado por defecto porque modifica temporalmente el fondo y requiere una sesión interactiva:
+
+```powershell
+cargo test --test windows_video_smoke -- --ignored --exact real_video_wallpaper_starts_and_restores --nocapture
+```
+
+El test siempre intenta ejecutar `restore` después del intento de inicio. Ejecútalo solo en una sesión de prueba: Mint no recupera un fondo dinámico previo de terceros; al restaurar, queda visible el fondo estático que esté debajo.
+
+</details>
+
+Los fixtures sintéticos son CC0; su procedencia, formato y hashes están en [tests/fixtures/README.md](tests/fixtures/README.md).
 
 Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. **Formatos de video aceptados:** MP4, M4V, MOV, MKV, WebM, AVI y WMV. Se reproducen en una copia temporal del ejecutable de Mint, integrada debajo de los iconos; esto permite recompilar Mint mientras un video sigue activo. Media Foundation de Windows decodifica el contenido, así que la reproducción depende de los códecs disponibles en Windows y sus extensiones instaladas. El audio se silencia y la reproducción vuelve al inicio al terminar.
 
@@ -84,17 +128,24 @@ src/
         `-- desktop_host.rs    # Ventana integrada al escritorio de Windows
 
 tests/
+|-- cli.rs                     # Argumentos de consola como subprocess
+|-- fixtures/
+|   |-- README.md              # Procedencia, licencia y hashes de las muestras
+|   |-- audio/tone.mp3         # Tono para probar decodificación sin hardware
+|   `-- video/sample.mp4       # Clip para smoke test de Windows
 |-- music_flow.rs              # Escaneo de biblioteca
 |-- music_playback_flow.rs     # Flujo de navegacion de pistas
 |-- wallpaper.rs               # Integracion de pruebas de fondos
-`-- wallpaper/
+|-- windows_video_smoke.rs      # Smoke test real de Windows, ignorado por defecto
+`-- wallpaper/                  # Flujos de fondos y pruebas DPI
     |-- flow.rs                 # Formatos admitidos y ruteo
     |-- static_replacement.rs   # Transicion de video a imagen
     |-- desktop_flow.rs        # Video, reemplazos y restore de extremo a extremo
     `-- dpi_awareness.rs       # DPI por monitor en Windows
 
 docs/
-`-- bugs resueltos.md          # Incidentes y correcciones conocidas
+|-- bugs resueltos.md          # Incidentes y correcciones conocidas
+`-- pro tips.md                # Consejos para pruebas y mantenimiento
 
 .github/workflows/ci.yml       # Formato y pruebas en Windows/Linux
 ```
@@ -103,11 +154,12 @@ docs/
 
 `main.rs` delega a `app.rs`. `music` escanea la ruta y crea una lista; `Player` la envia al dispositivo de audio y procesa los controles de consola. `Playlist` conserva el historial para que cambiar el modo aleatorio no reinicie la pista actual.
 
-`wallpaper` valida la ruta y el formato, detiene el video anterior si hace falta y usa el backend nativo de Windows. El video permanece activo hasta cambiar el fondo o ejecutar `restore-wallpaper`.
+`wallpaper` valida la ruta y el formato, detiene el video anterior si hace falta y usa el backend nativo de Windows. El video permanece activo hasta cambiar el fondo o ejecutar `restore-wallpaper`. Los cambios de fondo y las restauraciones se coordinan entre procesos; si ya hay una operación en curso, Mint pide reintentarlo en 10 segundos.
 
 ## CI
 
 GitHub Actions ejecuta `cargo fmt --all -- --check` y `cargo test --locked --all-targets` en Windows y Ubuntu para cada push y pull request.
 
-## lICENSE
-### Apache-2.0
+## Licencia
+
+Apache-2.0
