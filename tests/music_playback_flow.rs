@@ -2,16 +2,16 @@ use mint::musica::{MusicLibrary, Playlist, Track};
 use std::{
     fs,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
 fn music_fixture(names: &[&str]) -> PathBuf {
     let folder = std::env::temp_dir().join(format!(
-        "mint-e2e-{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        "mint-e2e-{}-{}",
+        std::process::id(),
+        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&folder).unwrap();
     for name in names {

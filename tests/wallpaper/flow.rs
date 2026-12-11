@@ -2,8 +2,10 @@ use mint::fondos::{MediaKind, WallpaperTarget, apply_with};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
@@ -28,11 +30,9 @@ impl FakeDesktop {
 
     pub fn fixture_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "mint-wall-e2e-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "mint-wall-e2e-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -93,6 +93,21 @@ fn all_supported_formats_route_to_their_backend() {
         assert!(desktop.operations.ends_with(&expected));
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn relative_paths_reach_the_backend_as_absolute_paths() {
+    let name = format!("mint-relative-{}.png", std::process::id());
+    fs::write(&name, b"fixture").unwrap();
+    let mut desktop = FakeDesktop::default();
+    let result = apply_with(&name, &mut desktop);
+    fs::remove_file(&name).unwrap();
+    result.unwrap();
+    let expected = std::env::current_dir().unwrap().join(&name);
+    assert_eq!(
+        desktop.operations,
+        vec![Operation::Restore, Operation::Image(expected)]
+    );
 }
 
 #[test]
