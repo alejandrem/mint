@@ -47,3 +47,17 @@ Si el runtime fallaba después de inicializar COM o Media Foundation, podía sal
 ### Correccion
 
 Guardas RAII liberan el reproductor, ventana, Media Foundation, evento y COM al salir tanto por éxito como por error. El bucle de mensajes también devuelve el error de `GetMessageW` para activar la limpieza normal.
+
+## Smoke test lanzaba el harness en lugar de Mint
+
+### Sintoma
+
+El smoke test de video recibía `el runtime de Mint terminó al iniciar (exit code: 0)` aunque el binario de Mint podía iniciar el runtime.
+
+### Causa
+
+`current_exe()` dentro de un test de integración apunta al ejecutable del harness de Rust. El runtime copiaba y relanzaba ese harness, que no llama a `mint::app::run()` y termina normalmente.
+
+### Correccion
+
+El smoke test ahora invoca el ejecutable real mediante `CARGO_BIN_EXE_mint` tanto para `wallpaper` como para `restore-wallpaper`. La restauración se intenta incluso si falla el comando de inicio.

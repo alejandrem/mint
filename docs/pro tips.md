@@ -10,7 +10,8 @@
 ## Video: smoke test en Windows
 
 - `tests/windows_video_smoke.rs` es un target de integración independiente y está ignorado en la corrida normal. Ejecuta únicamente en una sesión Windows interactiva con el escritorio visible.
-- El test intenta `restore()` aun si falla `apply()`. Conserva esa limpieza al modificar el test.
+- Lanza el binario real con `CARGO_BIN_EXE_mint` en este smoke test. `current_exe()` desde un test de integración apunta al harness de pruebas; el runtime copia ese ejecutable y saldría sin iniciar `mint::app::run()`.
+- El test ejecuta `restore-wallpaper` aun si falla el comando `wallpaper`. Conserva esa limpieza al modificar el test.
 - La prueba cambia el wallpaper real. No hay una API en Mint que recupere un wallpaper dinámico de terceros que estuviera activo antes; documenta este límite junto a cualquier instrucción manual.
 - Mantén las pruebas rápidas con `FakeDesktop`. El smoke test confirma integración con Media Foundation y Windows; no sustituye pruebas deterministas del enrutamiento.
 
