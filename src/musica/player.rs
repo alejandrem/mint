@@ -3,7 +3,7 @@ use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink};
 use std::{fs::File, io, path::Path};
 
 pub struct Player {
-    _stream: OutputStream,
+    _stream: Option<OutputStream>,
     sink: Sink,
     playlist: Playlist,
     volume: f32,
@@ -15,13 +15,17 @@ impl Player {
         let mut stream = OutputStreamBuilder::open_default_stream()?;
         stream.log_on_drop(false);
         let sink = Sink::connect_new(stream.mixer());
-        Ok(Self {
+        Ok(Self::with_sink(sink, Some(stream)))
+    }
+
+    fn with_sink(sink: Sink, stream: Option<OutputStream>) -> Self {
+        Self {
             _stream: stream,
             sink,
             playlist: Playlist::default(),
             volume: 1.0,
             notices: Vec::new(),
-        })
+        }
     }
 
     pub fn load_folder(&mut self, folder: impl AsRef<Path>) -> io::Result<usize> {

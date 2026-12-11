@@ -1,4 +1,11 @@
 use super::*;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn volume_converts_percent_to_gain() {
@@ -19,4 +26,41 @@ fn playback_state_can_be_paused_and_resumed() {
     assert!(sink.is_paused());
     set_paused(&sink, false);
     assert!(!sink.is_paused());
+}
+
+#[test]
+fn loads_and_decodes_mp3_without_an_audio_output_device_and_skips_invalid_tracks() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("audio")
+        .join("tone.mp3");
+    let folder = std::env::temp_dir().join(format!(
+        "mint-player-decode-{}-{}",
+        std::process::id(),
+        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("00-invalid.mp3"), b"not an MP3").unwrap();
+    fs::copy(fixture, folder.join("01-tone.mp3")).unwrap();
+
+    let (sink, output) = Sink::new();
+    let mut player = Player::with_sink(sink, None);
+    assert_eq!(player.load_folder(&folder).unwrap(), 2);
+
+    let notices = player.take_notices();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("00-invalid.mp3"));
+    assert!(
+        player
+            .playlist
+            .current()
+            .is_some_and(|track| track.0.ends_with("01-tone.mp3"))
+    );
+    assert!(
+        output.take(8192).any(|sample| sample != 0.0),
+        "the queued MP3 should produce decoded, non-silent samples"
+    );
+
+    fs::remove_dir_all(folder).unwrap();
 }
