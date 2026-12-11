@@ -1,0 +1,39 @@
+use std::{io, path::Path};
+#[path = "desktop_layout.rs"]
+mod desktop_layout;
+mod display;
+mod dpi_awareness;
+pub use dpi_awareness::initialize as initialize_dpi_awareness;
+
+const RUNTIME_ARG: &str = "__mint_wallpaper_runtime";
+
+pub fn start(video: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return native::start(video, RUNTIME_ARG);
+    #[cfg(not(windows))]
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "video wallpaper disponible solo en Windows",
+    ))
+}
+
+pub fn stop_if_running() -> io::Result<()> {
+    #[cfg(windows)]
+    return native::signal_stop();
+    #[cfg(not(windows))]
+    Ok(())
+}
+
+pub fn run(video: String) -> io::Result<()> {
+    #[cfg(windows)]
+    return native::play(&video);
+    #[cfg(not(windows))]
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "video wallpaper disponible solo en Windows",
+    ))
+}
+
+#[cfg(windows)]
+#[path = "runtime_windows.rs"]
+mod native;

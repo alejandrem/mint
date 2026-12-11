@@ -1,5 +1,7 @@
-mod lite_wallpaper;
+pub(crate) mod runtime;
+mod webp;
 mod windows;
 
-pub use lite_wallpaper::restore;
-pub use windows::{MediaKind, WallpaperTarget, apply, apply_with};
+pub use runtime::initialize_dpi_awareness;
+pub use windows::restore;
+pub use windows::{MediaKind, WallpaperTarget, apply, apply_with, restore_with};

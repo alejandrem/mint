@@ -4,6 +4,14 @@ pub fn apply(path: impl AsRef<Path>) -> io::Result<()> {
     apply_with(path, &mut WindowsTarget)
 }
 
+pub fn restore() -> io::Result<()> {
+    restore_with(&mut WindowsTarget)
+}
+
+pub fn restore_with(target: &mut impl WallpaperTarget) -> io::Result<()> {
+    target.restore_live()
+}
+
 pub trait WallpaperTarget {
     fn restore_live(&mut self) -> io::Result<()>;
     fn set_image(&mut self, path: &Path) -> io::Result<()>;
@@ -15,16 +23,17 @@ struct WindowsTarget;
 
 impl WallpaperTarget for WindowsTarget {
     fn restore_live(&mut self) -> io::Result<()> {
-        super::lite_wallpaper::restore_if_available()
+        super::runtime::stop_if_running()
     }
     fn set_image(&mut self, path: &Path) -> io::Result<()> {
         set_static_image(path)
     }
     fn set_web_image(&mut self, path: &Path) -> io::Result<()> {
-        super::lite_wallpaper::set_image(path)
+        let bitmap = super::webp::convert_to_bitmap(path)?;
+        set_static_image(&bitmap)
     }
     fn set_video(&mut self, path: &Path) -> io::Result<()> {
-        super::lite_wallpaper::set_video(path)
+        super::runtime::start(path)
     }
 }
 
@@ -39,8 +48,13 @@ pub fn apply_with(path: impl AsRef<Path>, target: &mut impl WallpaperTarget) -> 
     match media_kind(file)? {
         MediaKind::Image => apply_image(file, target),
         MediaKind::WebImage => apply_web_image(file, target),
-        MediaKind::Video => target.set_video(file),
+        MediaKind::Video => apply_video(file, target),
     }
+}
+
+fn apply_video(file: &Path, target: &mut impl WallpaperTarget) -> io::Result<()> {
+    target.restore_live()?;
+    target.set_video(file)
 }
 
 fn apply_image(file: &Path, target: &mut impl WallpaperTarget) -> io::Result<()> {
