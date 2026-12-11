@@ -57,18 +57,20 @@ impl Drop for TestStartupLock {
 
 #[test]
 fn classifies_images_and_videos_case_insensitively() {
-    assert!(matches!(
-        media_kind(Path::new("wall.JpEg")),
-        Ok(MediaKind::Image)
-    ));
-    assert!(matches!(
-        media_kind(Path::new("loop.MP4")),
-        Ok(MediaKind::Video)
-    ));
-    assert!(matches!(
-        media_kind(Path::new("photo.webp")),
-        Ok(MediaKind::WebImage)
-    ));
+    // La detección es por firma: los nombres mezclan mayúsculas a propósito.
+    let dir = std::env::temp_dir().join(format!("mint-classify-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let jpeg = dir.join("wall.JpEg");
+    fs::write(&jpeg, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
+    let mp4 = dir.join("loop.MP4");
+    fs::write(&mp4, b"\x00\x00\x00\x18ftypisom").unwrap();
+    let webp = dir.join("photo.webp");
+    fs::write(&webp, b"RIFF\x00\x00\x00\x00WEBP").unwrap();
+
+    assert!(matches!(media_kind(&jpeg), Ok(MediaKind::Image)));
+    assert!(matches!(media_kind(&mp4), Ok(MediaKind::Video)));
+    assert!(matches!(media_kind(&webp), Ok(MediaKind::WebImage)));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -79,7 +81,7 @@ fn rejects_unknown_media_types() {
 #[test]
 fn video_operation_lock_covers_restore_and_start_and_is_released_afterward() {
     let file = std::env::temp_dir().join(format!("mint-wallpaper-flow-{}.mp4", std::process::id()));
-    fs::write(&file, b"video fixture").unwrap();
+    fs::write(&file, b"\x00\x00\x00\x18ftypisom").unwrap();
     let held = Arc::new(AtomicBool::new(false));
     let mut target = RecordingTarget {
         operation_lock_held: Some(Arc::clone(&held)),
@@ -100,7 +102,7 @@ fn video_operation_lock_covers_restore_and_start_and_is_released_afterward() {
 #[test]
 fn rejected_image_apply_does_not_stop_a_video_that_is_starting() {
     let file = std::env::temp_dir().join(format!("mint-wallpaper-busy-{}.png", std::process::id()));
-    fs::write(&file, b"image fixture").unwrap();
+    fs::write(&file, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).unwrap();
     let mut target = RecordingTarget::default();
 
     let error = apply_with_operation_lock(&file, &mut target, || {
@@ -121,7 +123,7 @@ fn rejected_image_apply_does_not_stop_a_video_that_is_starting() {
 fn image_apply_is_covered_by_the_same_wallpaper_operation_lock() {
     let file =
         std::env::temp_dir().join(format!("mint-wallpaper-image-{}.png", std::process::id()));
-    fs::write(&file, b"image fixture").unwrap();
+    fs::write(&file, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).unwrap();
     let held = Arc::new(AtomicBool::new(false));
     let mut target = RecordingTarget {
         operation_lock_held: Some(Arc::clone(&held)),

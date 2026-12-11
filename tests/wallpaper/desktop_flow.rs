@@ -37,6 +37,6 @@ fn video_replacement_image_webp_and_restore_follow_full_lifecycle() {
 
 fn file(dir: &std::path::Path, name: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, b"fixture").unwrap();
+    fs::write(&path, super::flow::fixture_bytes(name)).unwrap();
     path
 }

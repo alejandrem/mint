@@ -60,6 +60,42 @@ impl WallpaperTarget for FakeDesktop {
     }
 }
 
+/// Cabecera mínima con la firma real de cada formato: desde la issue #15
+/// la detección es por firma, así que un dummy de texto ya no pasa.
+pub fn fixture_bytes(name: &str) -> Vec<u8> {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".png") {
+        vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        vec![0xff, 0xd8, 0xff, 0xe0]
+    } else if lower.ends_with(".bmp") {
+        b"BMxxxx".to_vec()
+    } else if lower.ends_with(".gif") {
+        b"GIF89a".to_vec()
+    } else if lower.ends_with(".tif") || lower.ends_with(".tiff") {
+        vec![0x49, 0x49, 0x2a, 0x00]
+    } else if lower.ends_with(".webp") {
+        b"RIFF\x00\x00\x00\x00WEBP".to_vec()
+    } else if lower.ends_with(".mov") {
+        b"\x00\x00\x00\x14ftypqt  ".to_vec()
+    } else if lower.ends_with(".mp4") || lower.ends_with(".m4v") {
+        b"\x00\x00\x00\x18ftypisom".to_vec()
+    } else if lower.ends_with(".webm") {
+        let mut bytes = vec![0x1a, 0x45, 0xdf, 0xa3];
+        bytes.extend_from_slice(b"....webm");
+        bytes
+    } else if lower.ends_with(".avi") {
+        b"RIFF\x00\x00\x00\x00AVI ".to_vec()
+    } else if lower.ends_with(".wmv") {
+        vec![
+            0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62,
+            0xce, 0x6c,
+        ]
+    } else {
+        b"fixture".to_vec()
+    }
+}
+
 #[test]
 fn all_supported_formats_route_to_their_backend() {
     let dir = FakeDesktop::fixture_dir();
@@ -82,7 +118,7 @@ fn all_supported_formats_route_to_their_backend() {
     ];
     for (name, kind) in cases {
         let file = dir.join(name);
-        fs::write(&file, b"fixture").unwrap();
+        fs::write(&file, fixture_bytes(name)).unwrap();
         apply_with(&file, &mut desktop).unwrap();
         let expected = match kind {
             MediaKind::Image => vec![Operation::Restore, Operation::Image(file)],
@@ -115,7 +151,7 @@ fn mkv_is_no_longer_supported() {
 #[test]
 fn relative_paths_reach_the_backend_as_absolute_paths() {
     let name = format!("mint-relative-{}.png", std::process::id());
-    fs::write(&name, b"fixture").unwrap();
+    fs::write(&name, fixture_bytes(&name)).unwrap();
     let mut desktop = FakeDesktop::default();
     let result = apply_with(&name, &mut desktop);
     fs::remove_file(&name).unwrap();

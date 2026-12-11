@@ -12,7 +12,7 @@ fn folder_selection_to_music_library_flow() {
             .as_nanos()
     ));
     fs::create_dir_all(folder.join("album")).unwrap();
-    fs::write(folder.join("album/track.flac"), b"fixture").unwrap();
+    fs::write(folder.join("album/track.flac"), b"fLaC\x00\x00\x00\x22").unwrap();
     fs::write(folder.join("readme.md"), b"ignored").unwrap();
     let library = MusicLibrary::scan(&folder).unwrap();
     assert_eq!(library.tracks().len(), 1);

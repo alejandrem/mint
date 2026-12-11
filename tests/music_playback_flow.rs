@@ -15,7 +15,20 @@ fn music_fixture(names: &[&str]) -> PathBuf {
     ));
     fs::create_dir_all(&folder).unwrap();
     for name in names {
-        fs::write(folder.join(name), b"fixture").unwrap();
+        let bytes: &[u8] = if name.ends_with(".mp3") {
+            b"ID3\x04\x00\x00\x00\x00\x00\x00"
+        } else if name.ends_with(".wav") {
+            b"RIFF\x24\x00\x00\x00WAVE"
+        } else if name.ends_with(".ogg") {
+            b"OggS\x00\x02"
+        } else if name.ends_with(".flac") {
+            b"fLaC\x00\x00\x00\x22"
+        } else if name.ends_with(".aiff") {
+            b"FORM\x00\x00\x00\x00AIFF"
+        } else {
+            b"fixture"
+        };
+        fs::write(folder.join(name), bytes).unwrap();
     }
     folder
 }

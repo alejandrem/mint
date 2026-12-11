@@ -29,7 +29,7 @@ fn playback_state_can_be_paused_and_resumed() {
 }
 
 #[test]
-fn loads_and_decodes_mp3_without_an_audio_output_device_and_skips_invalid_tracks() {
+fn loads_and_decodes_mp3_without_an_audio_output_device_and_ignores_renamed_tracks() {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
@@ -46,11 +46,9 @@ fn loads_and_decodes_mp3_without_an_audio_output_device_and_skips_invalid_tracks
 
     let (sink, output) = Sink::new();
     let mut player = Player::with_sink(sink, None);
-    assert_eq!(player.load_folder(&folder).unwrap(), 2);
-
-    let notices = player.take_notices();
-    assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("00-invalid.mp3"));
+    // El renombrado se ignora en el escaneo por firma: ni cuenta ni suena.
+    assert_eq!(player.load_folder(&folder).unwrap(), 1);
+    assert!(player.take_notices().is_empty());
     assert!(
         player
             .playlist
