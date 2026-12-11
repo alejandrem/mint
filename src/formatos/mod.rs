@@ -13,9 +13,12 @@ pub enum AudioFormat {
     Flac,
     Aiff,
     M4a,
+    Midi,
 }
 
-pub const AUDIO_EXTENSIONS: [&str; 7] = ["mp3", "wav", "ogg", "flac", "aiff", "aif", "m4a"];
+pub const AUDIO_EXTENSIONS: [&str; 9] = [
+    "mp3", "wav", "ogg", "flac", "aiff", "aif", "m4a", "mid", "midi",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaSignature {
@@ -52,6 +55,9 @@ pub fn detect_media(path: &Path) -> Option<MediaSignature> {
 }
 
 pub fn detect_audio_head(head: &[u8]) -> Option<AudioFormat> {
+    if head.starts_with(b"MThd") {
+        return Some(AudioFormat::Midi);
+    }
     if head.starts_with(b"ID3") || is_mp3_frame_sync(head) {
         return Some(AudioFormat::Mp3);
     }
@@ -178,6 +184,10 @@ mod tests {
         assert_eq!(
             detect_audio_head(b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00"),
             Some(AudioFormat::M4a)
+        );
+        assert_eq!(
+            detect_audio_head(b"MThd\x00\x00\x00\x06\x00\x00"),
+            Some(AudioFormat::Midi)
         );
     }
 
