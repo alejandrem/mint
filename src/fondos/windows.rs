@@ -125,7 +125,7 @@ fn is_image(ext: &str) -> bool {
 }
 
 fn is_video(ext: &str) -> bool {
-    ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv"]
+    ["mp4", "m4v", "mov", "webm", "avi", "wmv"]
         .iter()
         .any(|v| ext.eq_ignore_ascii_case(v))
 }

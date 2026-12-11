@@ -87,7 +87,7 @@ El test siempre intenta ejecutar `restore` después del intento de inicio. Ejec�
 
 Los fixtures sintéticos son CC0; su procedencia, formato y hashes están en [tests/fixtures/README.md](tests/fixtures/README.md).
 
-Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. **Formatos de video aceptados:** MP4, M4V, MOV, MKV, WebM, AVI y WMV. Se reproducen en una copia temporal del ejecutable de Mint, integrada debajo de los iconos; esto permite recompilar Mint mientras un video sigue activo. Media Foundation de Windows decodifica el contenido, así que la reproducción depende de los códecs disponibles en Windows y sus extensiones instaladas. El audio se silencia y la reproducción vuelve al inicio al terminar.
+Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. **Formatos de video aceptados:** MP4, M4V, MOV, WebM, AVI y WMV. Se reproducen en una copia temporal del ejecutable de Mint, integrada debajo de los iconos; esto permite recompilar Mint mientras un video sigue activo. Media Foundation de Windows decodifica el contenido, así que la reproducción depende de los códecs disponibles en Windows y sus extensiones instaladas. El audio se silencia y la reproducción vuelve al inicio al terminar.
 
 Mint activa DPI por monitor antes de crear la ventana del video para dimensionarla en pixeles fisicos y cubrir el escritorio tambien con escalado de pantalla.
 

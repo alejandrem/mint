@@ -76,7 +76,6 @@ fn all_supported_formats_route_to_their_backend() {
         ("a.mp4", MediaKind::Video),
         ("a.m4v", MediaKind::Video),
         ("a.mov", MediaKind::Video),
-        ("a.mkv", MediaKind::Video),
         ("a.webm", MediaKind::Video),
         ("a.avi", MediaKind::Video),
         ("a.wmv", MediaKind::Video),
@@ -92,6 +91,24 @@ fn all_supported_formats_route_to_their_backend() {
         };
         assert!(desktop.operations.ends_with(&expected));
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mkv_is_no_longer_supported() {
+    let dir = FakeDesktop::fixture_dir();
+    let file = dir.join("a.mkv");
+    fs::write(&file, b"fixture").unwrap();
+    let mut desktop = FakeDesktop::default();
+
+    let result = apply_with(&file, &mut desktop);
+
+    assert!(result.is_err(), "mkv debe rechazarse: {result:?}");
+    assert!(
+        desktop.operations.is_empty(),
+        "mkv rechazado no debe tocar el escritorio: {:?}",
+        desktop.operations
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
