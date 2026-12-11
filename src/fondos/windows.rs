@@ -102,15 +102,24 @@ pub fn apply_with(path: impl AsRef<Path>, target: &mut impl WallpaperTarget) -> 
 }
 
 fn media_kind(path: &Path) -> io::Result<MediaKind> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if is_image(ext) {
-        return Ok(MediaKind::Image);
+    use crate::formatos::MediaSignature;
+
+    // La firma manda sobre la extensión: un video válido con otra
+    // extensión se rutea por su contenido, y un texto renombrado se
+    // rechaza aquí, antes de detener el fondo vivo (ver apply_with).
+    if let Some(kind) = crate::formatos::detect_media(path) {
+        return Ok(match kind {
+            MediaSignature::Image => MediaKind::Image,
+            MediaSignature::WebImage => MediaKind::WebImage,
+            MediaSignature::Video => MediaKind::Video,
+        });
     }
-    if ext.eq_ignore_ascii_case("webp") {
-        return Ok(MediaKind::WebImage);
-    }
-    if is_video(ext) {
-        return Ok(MediaKind::Video);
+    let ext = crate::formatos::extension_of(path);
+    if is_image(&ext) || ext == "webp" || is_video(&ext) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("archivo renombrado a {ext}: intenta con otro archivo"),
+        ));
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,

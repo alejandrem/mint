@@ -16,11 +16,14 @@ impl MusicLibrary {
     pub fn scan(folder: impl AsRef<Path>) -> io::Result<Self> {
         let root = folder.as_ref();
         if root.is_file() {
-            if !Self::is_audio(root) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "archivo no compatible",
-                ));
+            if crate::formatos::detect_audio(root).is_none() {
+                let ext = crate::formatos::extension_of(root);
+                let message = if crate::formatos::is_audio_extension(&ext) {
+                    format!("archivo renombrado a {ext}: intenta con otro archivo")
+                } else {
+                    "archivo no compatible".to_string()
+                };
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
             }
             return Ok(Self {
                 tracks: vec![Track(root.to_path_buf())],
@@ -74,13 +77,9 @@ impl MusicLibrary {
     }
 
     fn is_audio(path: &Path) -> bool {
-        path.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| {
-                ["mp3", "wav", "ogg", "flac", "aiff", "aif", "m4a"]
-                    .iter()
-                    .any(|known| ext.eq_ignore_ascii_case(known))
-            })
+        // La firma manda: un texto renombrado a .mp3 no cuenta como audio
+        // y se ignora en el escaneo; un audio válido con otra extensión sí.
+        crate::formatos::detect_audio(path).is_some()
     }
 
     pub fn tracks(&self) -> &[Track] {
@@ -108,8 +107,8 @@ mod tests {
             NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(path.join("nested")).unwrap();
-        fs::write(path.join("song.MP3"), []).unwrap();
-        fs::write(path.join("nested/voice.wav"), []).unwrap();
+        fs::write(path.join("song.MP3"), b"ID3\x04\x00\x00\x00\x00\x00\x00").unwrap();
+        fs::write(path.join("nested/voice.wav"), b"RIFF\x24\x00\x00\x00WAVE").unwrap();
         fs::write(path.join("notes.txt"), []).unwrap();
         path
     }
@@ -157,6 +156,47 @@ mod tests {
         library.visit(&path, &mut visited).unwrap();
         library.visit(&path, &mut visited).unwrap();
         assert_eq!(library.tracks().len(), 2);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn text_renamed_to_mp3_is_ignored_in_folder_scan() {
+        let path = fixture();
+        fs::write(path.join("fake.mp3"), b"esto es texto, no mp3").unwrap();
+        let library = MusicLibrary::scan(&path).unwrap();
+        assert_eq!(library.tracks().len(), 2);
+        assert!(library.tracks().iter().all(|t| !t.0.ends_with("fake.mp3")));
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn text_renamed_to_mp3_as_single_file_reports_renamed() {
+        let path = fixture().join("nested");
+        let fake = path.join("fake.mp3");
+        fs::write(&fake, b"esto es texto, no mp3").unwrap();
+        let error = MusicLibrary::scan(&fake).unwrap_err();
+        assert!(
+            error.to_string().contains("renombrado a mp3"),
+            "error inesperado: {error}"
+        );
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn valid_audio_with_wrong_extension_is_detected_by_signature() {
+        let path = fixture();
+        fs::write(
+            path.join("song-copy.txt"),
+            b"ID3\x04\x00\x00\x00\x00\x00\x00",
+        )
+        .unwrap();
+        let library = MusicLibrary::scan(&path).unwrap();
+        assert!(
+            library
+                .tracks()
+                .iter()
+                .any(|t| t.0.ends_with("song-copy.txt"))
+        );
         fs::remove_dir_all(path).unwrap();
     }
 
