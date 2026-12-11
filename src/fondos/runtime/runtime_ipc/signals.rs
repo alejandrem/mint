@@ -14,17 +14,32 @@ use windows::{
     core::PCWSTR,
 };
 
-use super::{READY_EVENT, STATUS_ENV, STOP_EVENT, to_io, wide};
+use super::{READY_EVENT, READY_EVENT_ENV, STATUS_ENV, STOP_EVENT, STOP_EVENT_ENV, to_io, wide};
+
+fn env_event_name(variable: &str, fallback: &str) -> String {
+    std::env::var(variable)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn stop_event_name() -> String {
+    env_event_name(STOP_EVENT_ENV, STOP_EVENT)
+}
+
+fn ready_event_name() -> String {
+    env_event_name(READY_EVENT_ENV, READY_EVENT)
+}
 
 pub fn create_stop_event() -> io::Result<windows::Win32::Foundation::HANDLE> {
-    let name = wide(STOP_EVENT);
+    let name = wide(&stop_event_name());
     // SAFETY: `name` vive durante la llamada; el handle devuelto pasa a
     // ser del llamante, que lo guarda en un HandleGuard (runtime_windows).
     unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())).map_err(to_io) }
 }
 
 pub fn report_startup(status: &str) {
-    let name = wide(READY_EVENT);
+    let name = wide(&ready_event_name());
     // SAFETY: `name` vive durante la llamada; el handle abierto se cierra
     // siempre dentro del bloque, sin retornos tempranos intermedios.
     unsafe {
@@ -40,7 +55,7 @@ pub fn report_startup(status: &str) {
 }
 
 pub fn close_when_signaled(window: windows::Win32::Foundation::HWND) {
-    let name = wide(STOP_EVENT);
+    let name = wide(&stop_event_name());
     // SAFETY: el hilo mueve `name` y copia el HWND (Copy); el handle que
     // abre lo cierra él mismo al salir, y a la ventana solo le manda un
     // PostMessage asíncrono, sin desreferenciarla desde este hilo.
