@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -155,6 +156,183 @@ fn identidad_unica_staged_estable_y_limpieza_tras_kill() {
         "sin sobrantes en runtime/: {leftovers:?}"
     );
     assert_eq!(temp_staged, 0, "sin staged de Mint en %TEMP%");
+
+    let _ = fs::remove_dir_all(local_app_data);
+}
+
+fn wait_for_status(local_app_data: &Path, needle: &str, timeout: Duration) -> (bool, String) {
+    let deadline = Instant::now() + timeout;
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        let output = run_mint(local_app_data, &["wallpaper-status"]);
+        last = String::from_utf8_lossy(&output.stdout).into_owned();
+        if last.contains(needle) {
+            return (true, last);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    (false, last)
+}
+
+/// E2E de la pausa por ventana maximizada: con el Bloc de notas al frente
+/// y flotante el fondo corre; al maximizarlo se pausa (motivo visible en
+/// `wallpaper-status`); al restaurar, se reanuda solo. El runtime publica
+/// su estado en `paused-state.txt`, así el test espera por el estado real
+/// en vez de dormir tiempos fijos o medir CPU.
+#[test]
+#[ignore = "requiere escritorio interactivo: abre y maximiza el Bloc de notas y cambia el fondo temporalmente"]
+fn maximizada_pausa_y_restaurar_reanuda_e2e() {
+    use windows::Win32::{
+        Foundation::{BOOL, HWND, LPARAM},
+        System::Threading::{AttachThreadInput, GetCurrentThreadId},
+        UI::WindowsAndMessaging::{
+            BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow,
+            GetWindowThreadProcessId, IsZoomed, MSG, PM_NOREMOVE, PeekMessageW, SW_MAXIMIZE,
+            SW_RESTORE, SetForegroundWindow, ShowWindow,
+        },
+    };
+
+    fn bring_to_foreground(hwnd: HWND) {
+        // SAFETY: AttachThreadInput es la vía documentada para que un
+        // proceso en segundo plano traiga una ventana al frente; el
+        // PeekMessage previo crea la cola de mensajes de este hilo, que
+        // AttachThreadInput exige.
+        unsafe {
+            let mut message = MSG::default();
+            let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
+            let foreground = GetForegroundWindow();
+            let foreground_thread = GetWindowThreadProcessId(foreground, None);
+            let own_thread = GetCurrentThreadId();
+            if foreground_thread != own_thread {
+                let _ = AttachThreadInput(own_thread, foreground_thread, true);
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
+                let _ = AttachThreadInput(own_thread, foreground_thread, false);
+            } else {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
+    fn window_pid(hwnd: HWND) -> u32 {
+        // SAFETY: solo lectura del dueño de la ventana.
+        unsafe { GetWindowThreadProcessId(hwnd, None) }
+    }
+
+    unsafe extern "system" fn collect_windows(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: el llamante pasa un *mut Vec<HWND> local válido durante
+        // la enumeración síncrona.
+        unsafe {
+            (*(data.0 as *mut Vec<HWND>)).push(hwnd);
+        }
+        BOOL(1)
+    }
+
+    fn find_notepad() -> Option<HWND> {
+        let mut windows = Vec::new();
+        // SAFETY: enumeración síncrona con.collector local, ver collect_windows.
+        unsafe {
+            let _ = EnumWindows(
+                Some(collect_windows),
+                LPARAM(&mut windows as *mut Vec<HWND> as isize),
+            );
+        }
+        windows.into_iter().find(|hwnd| {
+            let mut buffer = [0u16; 64];
+            // SAFETY: buffer local para el nombre de clase.
+            let length = unsafe { GetClassNameW(*hwnd, &mut buffer) };
+            let class = String::from_utf16_lossy(&buffer[..length.max(0) as usize]);
+            class == "Notepad"
+        })
+    }
+
+    let local_app_data = isolated_local_app_data();
+    let video = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("video")
+        .join("sample.mp4");
+
+    let mut spawned = Command::new("notepad.exe").spawn().expect("notepad");
+    std::thread::sleep(Duration::from_millis(1500));
+    let notepad = find_notepad();
+
+    let apply = run_mint(&local_app_data, &["wallpaper", video.to_str().unwrap()]);
+    let mut seen_playing = false;
+    let mut seen_paused_maximized = false;
+    let mut seen_resumed = false;
+    if let Some(hwnd) = notepad {
+        // SAFETY: operaciones sobre la ventana del Bloc recién abierto.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        bring_to_foreground(hwnd);
+        (seen_playing, _) = wait_for_status(
+            &local_app_data,
+            "estado: reproduciendo",
+            Duration::from_secs(10),
+        );
+
+        // SAFETY: idem, maximizar la misma ventana.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+        }
+        bring_to_foreground(hwnd);
+        let zoomed = unsafe { IsZoomed(hwnd) }.as_bool();
+        (seen_paused_maximized, _) = wait_for_status(
+            &local_app_data,
+            "pausado (ventana maximizada)",
+            Duration::from_secs(10),
+        );
+        let _ = zoomed;
+
+        // SAFETY: idem, restaurar a flotante.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        bring_to_foreground(hwnd);
+        (seen_resumed, _) = wait_for_status(
+            &local_app_data,
+            "estado: reproduciendo",
+            Duration::from_secs(10),
+        );
+
+        let pid = window_pid(hwnd);
+        if pid != 0 {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/PID", &pid.to_string()])
+                .output();
+        }
+    }
+    let _ = spawned.kill();
+    let _ = spawned.wait();
+
+    // La limpieza se intenta siempre.
+    let restore = run_mint(&local_app_data, &["restore-wallpaper"]);
+
+    assert!(
+        apply.status.success(),
+        "wallpaper: {}",
+        String::from_utf8_lossy(&apply.stderr)
+    );
+    assert!(
+        notepad.is_some(),
+        "no se encontró la ventana del Bloc de notas"
+    );
+    assert!(
+        seen_playing,
+        "con ventana flotante al frente debió reproducir"
+    );
+    assert!(seen_paused_maximized, "maximizada debió pausar el fondo");
+    assert!(
+        seen_resumed,
+        "al restaurar la ventana debió reanudarse solo"
+    );
+    assert!(
+        restore.status.success(),
+        "restore: {}",
+        String::from_utf8_lossy(&restore.stderr)
+    );
 
     let _ = fs::remove_dir_all(local_app_data);
 }

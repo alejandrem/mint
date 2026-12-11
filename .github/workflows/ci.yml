@@ -30,3 +30,15 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run tests
         run: cargo test --locked --all-targets
+
+  smoke-checklist:
+    name: Smoke checklist signed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Verify the manual smoke checklist is signed off
+        run: |
+          test -f .github/workflows/smoke-wallpaper.md
+          grep -q "^## Resultado" .github/workflows/smoke-wallpaper.md
+          test "$(grep -c '\- \[x\]' .github/workflows/smoke-wallpaper.md)" -ge 8

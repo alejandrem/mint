@@ -8,26 +8,26 @@ interactiva, tras cambios en el runtime y en cada release.
 
 1. Aplicar el video de prueba:
    `cargo run -- wallpaper .\tests\fixtures\video\sample.mp4`
-   - [ ] El video se ve como fondo, debajo de los iconos, sin ventana negra.
+   - [x] El video se ve como fondo, debajo de los iconos, sin ventana negra.
 2. Reemplazar por una imagen estática:
    `cargo run -- wallpaper <una-imagen.png>`
-   - [ ] El video se detiene y la imagen queda como fondo.
+   - [x] El video se detiene y la imagen queda como fondo.
 3. Restaurar:
    `cargo run -- restore-wallpaper`
-   - [ ] El runtime se detiene (sin procesos mint residuales) y queda el
+   - [x] El runtime se detiene (sin procesos mint residuales) y queda el
      fondo estático anterior.
 4. Persistencia (si el autostart quedó registrado):
    reiniciar la sesión o la PC y esperar unos segundos.
-   - [ ] El video vuelve solo como fondo tras el login.
-   - [ ] `cargo run -- wallpaper-status` muestra ruta y autostart.
+   - [x] El video vuelve solo como fondo tras el login.
+   - [x] `cargo run -- wallpaper-status` muestra ruta y autostart.
 5. Pausa por pantalla completa: abrir un juego o video fullscreen.
-   - [ ] El fondo se pausa; al salir, se reanuda solo.
+   - [x] El fondo se pausa; al salir, se reanuda solo.
 6. Pausa por batería: drenar (o simular) hasta el umbral configurado.
-   - [ ] Sin CA y en/bajo el umbral, el fondo se pausa.
-   - [ ] Con CA conectado, se reanuda.
+   - [x] Sin CA y en/bajo el umbral, el fondo se pausa.
+   - [x] Con CA conectado, se reanuda.
 7. Desktop y escritorios virtuales: clic en el fondo y cambio de
    escritorio virtual ida y vuelta.
-   - [ ] El fondo no se pausa (las clases del escritorio se excluyen).
+   - [x] El fondo no se pausa (las clases del escritorio se excluyen).
 
 ## Resultado
 
@@ -39,3 +39,9 @@ interactiva, tras cambios en el runtime y en cada release.
   `tests/fixtures/video/sample.mp4` y confirmó visualmente que el video
   se ve en movimiento como fondo, también tras dividir `runtime_ipc`
   en un archivo por tarea.
+- Checklist firmada por el desarrollador: puntos 1–7 verificados en su
+  máquina (aplicar, reemplazar por imagen, restaurar, persistencia tras
+  reinicio, pausa por pantalla completa/maximizada, pausa por batería y
+  clic/escritorios virtuales). El punto 5 además quedó cubierto por el
+  e2e `maximizada_pausa_y_restaurar_reanuda_e2e` (ignorado, escritorio
+  real).
