@@ -5,12 +5,28 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let command = args.next();
     match command.as_deref() {
         Some("__mint_wallpaper_runtime") => {
-            crate::fondos::runtime::run(args.next().ok_or("falta la ruta del video")?)?
+            let video = required_path(args.next())?;
+            reject_extra_args(&mut args)?;
+            crate::fondos::runtime::run(video)?
         }
-        Some("wallpaper") => crate::fondos::apply(required_path(args.next())?)?,
-        Some("restore-wallpaper") => crate::fondos::restore()?,
-        Some("music") => run_music(required_path(args.next())?)?,
-        Some("help" | "--help" | "-h") | None => print_help(),
+        Some("wallpaper") => {
+            let path = required_path(args.next())?;
+            reject_extra_args(&mut args)?;
+            crate::fondos::apply(path)?;
+        }
+        Some("restore-wallpaper") => {
+            reject_extra_args(&mut args)?;
+            crate::fondos::restore()?;
+        }
+        Some("music") => {
+            let path = required_path(args.next())?;
+            reject_extra_args(&mut args)?;
+            run_music(path)?;
+        }
+        Some("help" | "--help" | "-h") | None => {
+            reject_extra_args(&mut args)?;
+            print_help();
+        }
         Some(other) => {
             print_help();
             return Err(format!("comando desconocido: {other}").into());
@@ -21,6 +37,16 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
 fn required_path(value: Option<String>) -> Result<String, io::Error> {
     value.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "falta indicar una ruta"))
+}
+
+fn reject_extra_args(args: &mut impl Iterator<Item = String>) -> Result<(), io::Error> {
+    if args.next().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "se recibieron argumentos sobrantes; consulta 'mint --help'",
+        ));
+    }
+    Ok(())
 }
 
 fn run_music(folder: String) -> Result<(), Box<dyn Error>> {
@@ -67,22 +93,43 @@ fn control_loop(player: &mut crate::musica::Player) -> io::Result<()> {
 
 fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> {
     let mut parts = line.split_whitespace();
-    match parts.next().unwrap_or("") {
-        "play" => player.play(),
-        "pause" => player.pause(),
+    let command = parts.next().unwrap_or("");
+    let argument = parts.next();
+    let has_extra = parts.next().is_some();
+
+    match command {
+        "play" if argument.is_none() => player.play(),
+        "pause" if argument.is_none() => player.pause(),
         "siguiente" | "next" => {
+            if argument.is_some() || has_extra {
+                println!("Uso: siguiente");
+                return Ok(false);
+            }
             player.next_track()?;
         }
         "anterior" | "previous" | "prev" => {
+            if argument.is_some() || has_extra {
+                println!("Uso: anterior");
+                return Ok(false);
+            }
             player.previous()?;
         }
-        "aleatorio" => match parts.next() {
+        "aleatorio" if !has_extra => match argument {
             Some("on") => player.set_shuffle(true)?,
             Some("off") => player.set_shuffle(false)?,
             _ => println!("Uso: aleatorio on|off"),
         },
-        "volume" => apply_volume(player, parts.next())?,
-        "quit" | "exit" => return Ok(true),
+        "volume" if !has_extra => {
+            if let Err(error) = apply_volume(player, argument) {
+                println!("{error}. Uso: volume 0..200");
+            }
+        }
+        "aleatorio" => println!("Uso: aleatorio on|off"),
+        "volume" => println!("Uso: volume 0..200"),
+        "quit" | "exit" if argument.is_none() => return Ok(true),
+        "play" | "pause" | "quit" | "exit" => {
+            println!("El comando '{command}' no acepta argumentos");
+        }
         _ => println!("Comando desconocido"),
     }
     Ok(false)
