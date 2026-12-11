@@ -11,6 +11,7 @@ COMANDOS:
     wallpaper <imagen-o-video>      Poner imagen o video como fondo
     restore-wallpaper               Detener el video y borrar su persistencia
     wallpaper-status                Mostrar persistencia y autostart del fondo
+    cancion-status [archivo]        Mostrar la canción actual o validar un archivo
     bateria                         Mostrar nivel y estado de la batería
 
     wallpaper-bat-<0..100>          Pausar el fondo en video a ese % sin CA

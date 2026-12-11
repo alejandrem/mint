@@ -153,7 +153,8 @@ fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
             Some(&mut player),
         )
     };
-    created.map_err(to_io)?;
+    created
+        .map_err(|error| io::Error::other(wallpaper_callback::mensaje_error_mf(error.code())))?;
     let player =
         player.ok_or_else(|| io::Error::other("Media Foundation no creó el reproductor"))?;
     // SAFETY: el player recién creado en este hilo/apartamento es nuestro.

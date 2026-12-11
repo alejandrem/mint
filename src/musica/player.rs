@@ -1,6 +1,10 @@
 use super::{MusicLibrary, Playlist, Track};
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink};
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
 pub struct Player {
     _stream: Option<OutputStream>,
@@ -8,6 +12,7 @@ pub struct Player {
     playlist: Playlist,
     volume: f32,
     notices: Vec<String>,
+    persist_now_playing: bool,
 }
 
 impl Player {
@@ -15,7 +20,9 @@ impl Player {
         let mut stream = OutputStreamBuilder::open_default_stream()?;
         stream.log_on_drop(false);
         let sink = Sink::connect_new(stream.mixer());
-        Ok(Self::with_sink(sink, Some(stream)))
+        let mut player = Self::with_sink(sink, Some(stream));
+        player.persist_now_playing = true;
+        Ok(player)
     }
 
     fn with_sink(sink: Sink, stream: Option<OutputStream>) -> Self {
@@ -25,7 +32,22 @@ impl Player {
             playlist: Playlist::default(),
             volume: 1.0,
             notices: Vec::new(),
+            persist_now_playing: false,
         }
+    }
+
+    pub fn now_playing_file() -> PathBuf {
+        crate::miniconsultas::bateria::mint_config_dir().join("cancion-actual.txt")
+    }
+
+    pub fn read_now_playing() -> Option<PathBuf> {
+        let text = std::fs::read_to_string(Self::now_playing_file()).ok()?;
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    }
+
+    pub fn clear_now_playing() {
+        let _ = std::fs::remove_file(Self::now_playing_file());
     }
 
     pub fn load_folder(&mut self, folder: impl AsRef<Path>) -> io::Result<usize> {
@@ -58,6 +80,16 @@ impl Player {
                 Ok(()) => {
                     self.sink.set_volume(self.volume);
                     self.sink.play();
+                    if self.persist_now_playing {
+                        let _ = std::fs::create_dir_all(
+                            Self::now_playing_file()
+                                .parent()
+                                .map(Path::to_path_buf)
+                                .unwrap_or_default(),
+                        );
+                        let _ =
+                            std::fs::write(Self::now_playing_file(), track.0.display().to_string());
+                    }
                     return true;
                 }
                 Err(error) => {

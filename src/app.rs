@@ -30,6 +30,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             reject_extra_args(&mut args)?;
             run_wallpaper_status();
         }
+        Some("cancion-status") => {
+            let path = args.next();
+            reject_extra_args(&mut args)?;
+            run_cancion_status(path.as_deref())?;
+        }
         Some(command) if command.starts_with("wallpaper-bat-") => {
             reject_extra_args(&mut args)?;
             run_wallpaper_bat(command)?;
@@ -119,13 +124,53 @@ fn reject_extra_args(args: &mut impl Iterator<Item = String>) -> Result<(), io::
     Ok(())
 }
 
+fn run_cancion_status(path: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let target = match path {
+        Some(value) => std::path::PathBuf::from(value),
+        None => match crate::musica::Player::read_now_playing() {
+            Some(current) => current,
+            None => {
+                println!("cancion-actual: ninguna");
+                return Ok(());
+            }
+        },
+    };
+    if !target.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("archivo no encontrado: {}", target.display()),
+        )
+        .into());
+    }
+    if crate::formatos::detect_audio(&target).is_some() {
+        let name = target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| target.display().to_string());
+        println!("cancion-actual: {name} ({})", target.display());
+    } else {
+        let ext = crate::formatos::extension_of(&target);
+        if crate::formatos::is_audio_extension(&ext) {
+            println!("archivo renombrado a {ext}: intenta con otro archivo");
+        } else {
+            println!("archivo no compatible");
+        }
+    }
+    Ok(())
+}
+
 fn run_music(folder: String) -> Result<(), Box<dyn Error>> {
+    // Validar firmas antes de abrir el dispositivo de audio: un renombrado
+    // debe fallar con su mensaje claro aunque no haya salida de sonido.
+    let _validated = crate::musica::MusicLibrary::scan(&folder)?;
     let mut player = crate::musica::Player::new()?;
     let total = player.load_folder(folder)?;
     println!("Pistas encontradas: {total}");
     report_notices(&mut player);
     player.play();
-    control_loop(&mut player)?;
+    let result = control_loop(&mut player);
+    crate::musica::Player::clear_now_playing();
+    result?;
     Ok(())
 }
 
