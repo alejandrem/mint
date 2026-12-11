@@ -109,5 +109,5 @@ docs/
 
 GitHub Actions ejecuta `cargo fmt --all -- --check` y `cargo test --locked --all-targets` en Windows y Ubuntu para cada push y pull request.
 
-## LISCENCE 
-APACHE 2.0
+## lICENSE
+### Apache-2.0
