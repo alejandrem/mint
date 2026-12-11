@@ -22,6 +22,7 @@ pub fn signal_stop() -> io::Result<()> {
         signal_stop_named(&stop_event_name(&record.launch_id))?;
         let _ = std::fs::remove_file(record.staged_exe);
         let _ = std::fs::remove_file(record.status_file);
+        super::clear_paused_state();
         record::clear_record();
         return Ok(());
     }
@@ -104,7 +105,8 @@ fn cleanup_orphans_in(dir: &Path, include_status_files: bool) {
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
-        let is_status = include_status_files && name.ends_with(".status");
+        let is_status =
+            include_status_files && (name.ends_with(".status") || name == "paused-state.txt");
         if is_staged || is_status {
             let _ = std::fs::remove_file(path);
         }

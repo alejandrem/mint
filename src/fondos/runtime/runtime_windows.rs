@@ -3,7 +3,12 @@
 //! `unsafe` de este archivo asume: handles creados acá, liberados acá, y
 //! llamadas al player solo desde el hilo que lo creó.
 
-use std::{io, os::windows::ffi::OsStrExt, path::Path};
+use std::{
+    io,
+    os::windows::ffi::OsStrExt,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use windows::{
     Win32::{
         Foundation::{HWND, RECT},
@@ -17,7 +22,7 @@ use windows::{
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         UI::WindowsAndMessaging::{
             DestroyWindow, DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW,
-            GetWindowRect, KillTimer, MSG, SetTimer, WM_TIMER,
+            GetWindowRect, IsZoomed, KillTimer, MSG, SetTimer, WM_TIMER,
         },
     },
     core::PCWSTR,
@@ -27,6 +32,21 @@ mod desktop_host;
 mod runtime_ipc;
 mod wallpaper_callback;
 use desktop_host::create_wallpaper_window;
+pub(super) fn read_last_error() -> Option<String> {
+    runtime_ipc::read_last_error()
+}
+
+pub(super) fn read_paused_state() -> Option<(bool, String)> {
+    runtime_ipc::read_paused_state()
+}
+
+pub(super) fn clear_last_error() {
+    runtime_ipc::clear_last_error()
+}
+
+fn write_last_error(message: &str, video: &Path) {
+    runtime_ipc::write_last_error(message, video)
+}
 pub(super) struct WallpaperOperationGuard {
     _guard: runtime_ipc::WallpaperOperationGuard,
 }
@@ -70,9 +90,10 @@ fn play_inner(path: &Path) -> io::Result<()> {
     let _window = WindowGuard(window);
     runtime_ipc::close_when_signaled(window);
     let video = wide_os(path);
-    let player = create_player(&video, window)?;
+    let failure = Arc::new(Mutex::new(wallpaper_callback::CallbackState::default()));
+    let player = create_player(&video, window, Arc::clone(&failure))?;
     let _player = MediaPlayerGuard(player.clone());
-    message_loop(window, &player)?;
+    message_loop(window, &player, &failure, path)?;
     Ok(())
 }
 
@@ -136,9 +157,13 @@ impl Drop for MediaPlayerGuard {
     }
 }
 
-fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
+fn create_player(
+    video: &[u16],
+    window: HWND,
+    failure: wallpaper_callback::SharedCallbackState,
+) -> io::Result<IMFPMediaPlayer> {
     let mut player = None;
-    let callback = wallpaper_callback::create();
+    let callback = wallpaper_callback::create_with_state(failure);
     // SAFETY: `video` es un buffer terminado en nulo que vive hasta que
     // vuelve la llamada (MF copia la ruta); `callback` es una interfaz
     // COM viva durante la creación y MF toma su propia referencia; la
@@ -163,26 +188,51 @@ fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
 }
 
 const PAUSE_TIMER_ID: usize = 1;
-const PAUSE_CHECK_INTERVAL_MS: u32 = 1000;
+const PAUSE_CHECK_INTERVAL_MS: u32 = 200;
 
-fn message_loop(window: HWND, player: &IMFPMediaPlayer) -> io::Result<()> {
+fn message_loop(
+    window: HWND,
+    player: &IMFPMediaPlayer,
+    failure: &wallpaper_callback::SharedCallbackState,
+    video: &Path,
+) -> io::Result<()> {
     // SAFETY: timer sobre nuestra ventana, creado y parado en este mismo
     // hilo; el id es único dentro de la ventana (PAUSE_TIMER_ID).
     unsafe {
         SetTimer(window, PAUSE_TIMER_ID, PAUSE_CHECK_INTERVAL_MS, None);
     }
-    let mut paused = false;
-    let result = run_message_loop(window, player, &mut paused);
+    let result = run_message_loop(window, player, failure);
     // SAFETY: mismo hilo/ventana que SetTimer; se mata antes de que la
     // ventana pueda ser destruida por WindowGuard al salir de play_inner.
     unsafe {
         let _ = KillTimer(window, PAUSE_TIMER_ID);
     }
-    result
+    match result? {
+        Some(message) => {
+            // Salida limpia por error post-arranque (#23): persistir el
+            // motivo y propagarlo; las guardas destruyen player/ventana y
+            // el proceso termina dejando ver el fondo estático de debajo.
+            write_last_error(&message, video);
+            Err(io::Error::other(message))
+        }
+        None => Ok(()),
+    }
 }
 
-fn run_message_loop(window: HWND, player: &IMFPMediaPlayer, paused: &mut bool) -> io::Result<()> {
+fn take_failure(failure: &wallpaper_callback::SharedCallbackState) -> Option<String> {
+    failure
+        .lock()
+        .ok()
+        .and_then(|mut state| state.failure.take())
+}
+
+fn run_message_loop(
+    window: HWND,
+    player: &IMFPMediaPlayer,
+    failure: &wallpaper_callback::SharedCallbackState,
+) -> io::Result<Option<String>> {
     let mut message = MSG::default();
+    let mut last_paused_status: Option<(bool, &'static str)> = None;
     loop {
         // SAFETY: `message` es una MSG local válida para recibir; el loop
         // termina con WM_QUIT (0) o error (-1), nunca con punteros crudos.
@@ -194,36 +244,70 @@ fn run_message_loop(window: HWND, player: &IMFPMediaPlayer, paused: &mut bool) -
             break;
         }
         if message.message == WM_TIMER {
-            update_pause_state(player, paused, window);
+            if let Some(message) = take_failure(failure) {
+                return Ok(Some(message));
+            }
+            let status = update_pause_state(player, failure, window);
+            if last_paused_status != Some(status) {
+                runtime_ipc::write_paused_state(status.0, status.1);
+                last_paused_status = Some(status);
+            }
             continue;
         }
         // SAFETY: el mensaje salió de GetMessageW en este hilo; despacharlo
         // invoca window_proc de nuestra ventana con parámetros de Windows.
         let _ = unsafe { DispatchMessageW(&message) };
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Pausa el video si hay una app a pantalla completa al frente o si la
 /// batería (sin CA) llegó al umbral configurado; reanuda al salir de ahí.
 /// Corre en el hilo del message loop, el mismo que creó al reproductor.
-fn update_pause_state(player: &IMFPMediaPlayer, paused: &mut bool, own_window: HWND) {
+fn update_pause_state(
+    player: &IMFPMediaPlayer,
+    state: &wallpaper_callback::SharedCallbackState,
+    own_window: HWND,
+) -> (bool, &'static str) {
     let battery = crate::miniconsultas::bateria::read().ok();
     let threshold = crate::miniconsultas::bateria::load_threshold();
-    let should_pause = should_pause_video(
-        foreground_is_fullscreen(own_window),
-        battery.as_ref(),
-        threshold,
-    );
-    // SAFETY: `player` se creó en este hilo/apartamento y la pausa se
-    // decide solo desde el message loop de ese mismo hilo.
-    if should_pause && !*paused {
+    let cover_reason = foreground_cover_reason(own_window);
+    let should_pause = should_pause_video(cover_reason.is_some(), battery.as_ref(), threshold);
+    let reason = match cover_reason {
+        Some(reason) => reason,
+        None if should_pause => "batería baja",
+        None => "sin pausa",
+    };
+    // Publicar la pausa deseada para el callback de fin de pista y tomar
+    // el fin pendiente que haya dejado si cortó en pausa.
+    let ended = state
+        .lock()
+        .map(|mut shared| {
+            shared.desired_paused = should_pause;
+            std::mem::take(&mut shared.ended)
+        })
+        .unwrap_or(false);
+    // SAFETY: `player` se creó en este hilo/apartamento y toda decisión de
+    // reproducción se reconcilia acá, cada tick, sin depender de que una
+    // sola llamada anterior haya tenido éxito (cruces con el loop del
+    // video o cambios de escritorio no pueden dejarlo trabado en pausa).
+    if ended {
+        // SAFETY: ver arriba (player creado en este hilo).
+        let _ = unsafe { player.Stop() };
+        if !should_pause {
+            let _ = unsafe { player.Play() };
+        }
+    } else if should_pause {
+        // SAFETY: ver arriba.
         let _ = unsafe { player.Pause() };
-        *paused = true;
-    } else if !should_pause && *paused {
+        // SAFETY: ver arriba.
+    } else if unsafe { player.Play() }.is_err() {
+        // Play desde estado detenido/terminado puede fallar: reiniciar es
+        // la recuperación, nunca dejarlo trabado.
+        let _ = unsafe { player.Stop() };
         let _ = unsafe { player.Play() };
-        *paused = false;
     }
+    (should_pause, reason)
 }
 
 /// Clases del propio escritorio de Explorer: `Progman` ocupa todo el
@@ -250,25 +334,41 @@ fn is_desktop_class(class_name: &str) -> bool {
     DESKTOP_CLASS_NAMES.contains(&class_name)
 }
 
-fn foreground_is_fullscreen(own_window: HWND) -> bool {
+/// Una ventana "cubre" cuando su rect contiene por completo el área
+/// indicada (de trabajo o monitor): maximizada llena el área de trabajo,
+/// pantalla completa también el monitor entero sobre la barra de tareas.
+fn covers_area(rect: &RECT, area: &RECT) -> bool {
+    rect.left <= area.left
+        && rect.top <= area.top
+        && rect.right >= area.right
+        && rect.bottom >= area.bottom
+}
+
+fn foreground_cover_reason(own_window: HWND) -> Option<&'static str> {
     // SAFETY: sin punteros propios; GetForegroundWindow devuelve un HWND
     // de solo lectura para esta llamada, o null si no hay ventana al frente.
     let foreground = unsafe { GetForegroundWindow() };
     if foreground.0 == 0 || foreground == own_window {
-        return false;
+        return None;
     }
     // Las clases del escritorio quedan excluidas antes de comparar
     // rectángulos (ver is_desktop_class): Progman cubre el monitor pero
     // no es una app a pantalla completa.
     if is_desktop_class(&class_name(foreground)) {
-        return false;
+        return None;
+    }
+    // SAFETY: IsZoomed solo lee el estado de la ventana; una app maximizada
+    // cuenta como pantalla que cubre, igual que una en fullscreen real.
+    let zoomed = unsafe { IsZoomed(foreground) }.as_bool();
+    if zoomed {
+        return Some("ventana maximizada");
     }
     let mut rect = RECT::default();
     // SAFETY: `rect` es una local válida para recibir el rectángulo; el
     // HWND es de solo lectura.
     let rect_ok = unsafe { GetWindowRect(foreground, &mut rect) };
     if rect_ok.is_err() {
-        return false;
+        return None;
     }
     // SAFETY: idem, MonitorFromWindow solo mapea el HWND a su monitor.
     let monitor = unsafe { MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) };
@@ -279,12 +379,9 @@ fn foreground_is_fullscreen(own_window: HWND) -> bool {
     // SAFETY: `info` es una local con cbSize fijado antes de la llamada.
     let info_ok = unsafe { GetMonitorInfoW(monitor, &mut info) };
     if !info_ok.as_bool() {
-        return false;
+        return None;
     }
-    rect.left <= info.rcMonitor.left
-        && rect.top <= info.rcMonitor.top
-        && rect.right >= info.rcMonitor.right
-        && rect.bottom >= info.rcMonitor.bottom
+    covers_area(&rect, &info.rcWork).then_some("pantalla completa")
 }
 
 fn class_name(window: HWND) -> String {
@@ -324,6 +421,46 @@ mod tests {
         assert!(!is_desktop_class("Progman "));
         assert!(!is_desktop_class("Chrome_WidgetWin_1"));
         assert!(!is_desktop_class("ValveSteampowered"));
+    }
+
+    #[test]
+    fn maximized_window_rect_covers_the_work_area() {
+        // Rect típico de una ventana maximizada (bordes de 7px): también
+        // cubre el área de trabajo aunque no llegue al borde inferior
+        // del monitor por la barra de tareas.
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1536,
+            bottom: 816,
+        };
+        let maximized = RECT {
+            left: -7,
+            top: -7,
+            right: 1543,
+            bottom: 823,
+        };
+        let floating = RECT {
+            left: 100,
+            top: 100,
+            right: 900,
+            bottom: 600,
+        };
+        assert!(covers_area(&maximized, &work));
+        assert!(!covers_area(&floating, &work));
+    }
+
+    #[test]
+    fn take_failure_returns_the_recorded_error_once() {
+        let failure = Arc::new(Mutex::new(wallpaper_callback::CallbackState {
+            failure: Some("códec no soportado (0xC00D5212)".to_string()),
+            ..Default::default()
+        }));
+        assert_eq!(
+            take_failure(&failure).as_deref(),
+            Some("códec no soportado (0xC00D5212)")
+        );
+        assert_eq!(take_failure(&failure), None);
     }
 
     #[test]

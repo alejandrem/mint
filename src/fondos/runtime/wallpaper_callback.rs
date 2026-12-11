@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use windows::{
     Win32::Media::MediaFoundation::{
         IMFPMediaPlayerCallback, IMFPMediaPlayerCallback_Impl, MF_E_INVALIDMEDIATYPE,
@@ -25,8 +27,22 @@ pub(super) fn mensaje_error_mf(hr: HRESULT) -> String {
 // El conteo de referencias, la vtable y QueryInterface los genera
 // #[implement] con el orden de memoria correcto; a mano solo queda leer
 // el header del evento, que es lo que el trait no abstrae.
+/// Estado que comparten el callback de Media Foundation (hilo de MF) y
+/// el message loop (hilo principal): primer error post-arranque, fin de
+/// pista pendiente de resolver por el loop, y pausa deseada por el loop.
+#[derive(Default)]
+pub(super) struct CallbackState {
+    pub failure: Option<String>,
+    pub ended: bool,
+    pub desired_paused: bool,
+}
+
+pub(super) type SharedCallbackState = Arc<Mutex<CallbackState>>;
+
 #[implement(IMFPMediaPlayerCallback)]
-struct CallbackObject;
+struct CallbackObject {
+    state: SharedCallbackState,
+}
 
 impl IMFPMediaPlayerCallback_Impl for CallbackObject {
     fn OnMediaPlayerEvent(&self, event: *const MFP_EVENT_HEADER) {
@@ -39,14 +55,38 @@ impl IMFPMediaPlayerCallback_Impl for CallbackObject {
         match event.eEventType {
             MFP_EVENT_TYPE_PLAY => super::runtime_ipc::report_startup("playing"),
             MFP_EVENT_TYPE_ERROR => {
-                super::runtime_ipc::report_startup(&mensaje_error_mf(event.hrEvent))
+                let message = mensaje_error_mf(event.hrEvent);
+                if let Ok(mut state) = self.state.lock()
+                    && state.failure.is_none()
+                {
+                    state.failure = Some(message.clone());
+                }
+                // Solo para el handshake de arranque: si el padre ya no
+                // espera, la guarda de report_startup lo descarta y el
+                // estado compartido es lo que salva al runtime.
+                super::runtime_ipc::report_startup(&message);
             }
             MFP_EVENT_TYPE_PLAYBACK_ENDED => {
                 if let Some(player) = event.pMediaPlayer.as_ref() {
+                    let desired_paused = self
+                        .state
+                        .lock()
+                        .map(|mut state| {
+                            state.ended = true;
+                            state.desired_paused
+                        })
+                        .unwrap_or(false);
                     // SAFETY: el player viene en el evento de MF durante
-                    // esta llamada; Stop/Play van en el hilo del callback.
+                    // esta llamada. Si el loop quiere pausa, solo se detiene
+                    // y el fin queda pendiente en el estado para reanudar al
+                    // salir de pantalla completa; si no, se reinicia aquí.
                     let _ = unsafe { player.Stop() };
-                    let _ = unsafe { player.Play() };
+                    if !desired_paused {
+                        let _ = unsafe { player.Play() };
+                        if let Ok(mut state) = self.state.lock() {
+                            state.ended = false;
+                        }
+                    }
                 }
             }
             _ => {}
@@ -54,8 +94,8 @@ impl IMFPMediaPlayerCallback_Impl for CallbackObject {
     }
 }
 
-pub fn create() -> IMFPMediaPlayerCallback {
-    CallbackObject.into()
+pub fn create_with_state(state: SharedCallbackState) -> IMFPMediaPlayerCallback {
+    CallbackObject { state }.into()
 }
 
 #[cfg(test)]
@@ -65,7 +105,7 @@ mod tests {
 
     #[test]
     fn generated_object_answers_query_interface_for_callback_and_unknown() {
-        let callback = create();
+        let callback = create_with_state(Arc::new(Mutex::new(CallbackState::default())));
         let unknown: IUnknown = callback.cast().expect("IUnknown cast");
         let back: IMFPMediaPlayerCallback = unknown.cast().expect("IMFPMediaPlayerCallback cast");
         assert_eq!(
@@ -88,8 +128,31 @@ mod tests {
     }
 
     #[test]
+    fn error_event_records_the_failure_in_shared_state() {
+        let failure = Arc::new(Mutex::new(CallbackState::default()));
+        let callback = create_with_state(Arc::clone(&failure));
+        let header = MFP_EVENT_HEADER {
+            eEventType: MFP_EVENT_TYPE_ERROR,
+            hrEvent: MF_E_TOPO_CODEC_NOT_FOUND,
+            ..Default::default()
+        };
+        // SAFETY: header local válido durante la llamada al handler.
+        unsafe {
+            callback.OnMediaPlayerEvent(&header);
+        }
+        let recorded = failure
+            .lock()
+            .unwrap()
+            .failure
+            .clone()
+            .expect("debe registrar la falla");
+        assert!(recorded.contains("códec no soportado"), "{recorded}");
+        assert!(recorded.contains("0xC00D5212"), "{recorded}");
+    }
+
+    #[test]
     fn null_event_does_not_crash_the_handler() {
-        let callback = create();
+        let callback = create_with_state(Arc::new(Mutex::new(CallbackState::default())));
         // SAFETY: el contrato del trait acepta el puntero crudo; probamos
         // justo la guarda de nulo pasando nullptr.
         unsafe {

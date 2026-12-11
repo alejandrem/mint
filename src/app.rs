@@ -18,10 +18,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         Some("wallpaper") => {
             let path = required_path(args.next())?;
             reject_extra_args(&mut args)?;
+            report_last_error_once();
             crate::fondos::apply(path)?;
         }
         Some("restore-wallpaper") => {
             reject_extra_args(&mut args)?;
+            report_last_error_once();
             crate::fondos::restore()?;
         }
         Some("__restore-last-wallpaper") => {
@@ -87,6 +89,13 @@ fn run_bateria() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn report_last_error_once() {
+    if let Some(message) = crate::fondos::runtime::read_last_error() {
+        println!("El fondo anterior terminó por un error: {message}");
+        crate::fondos::runtime::clear_last_error();
+    }
+}
+
 fn run_wallpaper_status() {
     match crate::fondos::runtime::load_video_wallpaper() {
         Some(path) => println!("wallpaper-persistencia: {}", path.display()),
@@ -95,6 +104,15 @@ fn run_wallpaper_status() {
     match crate::fondos::runtime::autostart_status() {
         Some(command) => println!("autostart: registrado ({command})"),
         None => println!("autostart: no registrado"),
+    }
+    match crate::fondos::runtime::read_paused_state() {
+        Some((true, reason)) => println!("estado: pausado ({reason})"),
+        Some((false, _)) => println!("estado: reproduciendo"),
+        None => println!("estado: desconocido"),
+    }
+    match crate::fondos::runtime::read_last_error() {
+        Some(message) => println!("ultimo-error: {message}"),
+        None => println!("ultimo-error: ninguno"),
     }
 }
 

@@ -28,6 +28,25 @@ pub fn stop_if_running() -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn read_last_error() -> Option<String> {
+    #[cfg(windows)]
+    return native::read_last_error();
+    #[cfg(not(windows))]
+    None
+}
+
+pub(crate) fn clear_last_error() {
+    #[cfg(windows)]
+    native::clear_last_error();
+}
+
+pub(crate) fn read_paused_state() -> Option<(bool, String)> {
+    #[cfg(windows)]
+    return native::read_paused_state();
+    #[cfg(not(windows))]
+    None
+}
+
 pub fn run(video: String) -> io::Result<()> {
     #[cfg(windows)]
     return native::play(&video);
