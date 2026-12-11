@@ -16,24 +16,25 @@ impl IMFPMediaPlayerCallback_Impl for CallbackObject {
     fn OnMediaPlayerEvent(&self, event: *const MFP_EVENT_HEADER) {
         // SAFETY: por contrato de IMFPMediaPlayerCallback, MF pasa un
         // MFP_EVENT_HEADER válido durante esta llamada; aun así se filtra
-        // el nulo antes de desreferenciar.
-        unsafe {
-            if !event.is_null() {
-                match (*event).eEventType {
-                    MFP_EVENT_TYPE_PLAY => super::runtime_ipc::report_startup("playing"),
-                    MFP_EVENT_TYPE_ERROR => super::runtime_ipc::report_startup(&format!(
-                        "Media Foundation error: 0x{:08X}",
-                        (*event).hrEvent.0 as u32
-                    )),
-                    MFP_EVENT_TYPE_PLAYBACK_ENDED => {
-                        if let Some(player) = (*event).pMediaPlayer.as_ref() {
-                            let _ = player.Stop();
-                            let _ = player.Play();
-                        }
-                    }
-                    _ => {}
+        // el nulo antes de crear la referencia, que solo vive en la llamada.
+        let Some(event) = (unsafe { event.as_ref() }) else {
+            return;
+        };
+        match event.eEventType {
+            MFP_EVENT_TYPE_PLAY => super::runtime_ipc::report_startup("playing"),
+            MFP_EVENT_TYPE_ERROR => super::runtime_ipc::report_startup(&format!(
+                "Media Foundation error: 0x{:08X}",
+                event.hrEvent.0 as u32
+            )),
+            MFP_EVENT_TYPE_PLAYBACK_ENDED => {
+                if let Some(player) = event.pMediaPlayer.as_ref() {
+                    // SAFETY: el player viene en el evento de MF durante
+                    // esta llamada; Stop/Play van en el hilo del callback.
+                    let _ = unsafe { player.Stop() };
+                    let _ = unsafe { player.Play() };
                 }
             }
+            _ => {}
         }
     }
 }

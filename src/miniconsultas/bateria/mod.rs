@@ -24,6 +24,9 @@ pub fn read() -> io::Result<BatteryStatus> {
         use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
         let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: `status` es una struct local válida; la API solo escribe
+        // en ella y no retiene el puntero. Excepción documentada: el lector
+        // de batería vive en miniconsultas, fuera de fondos/runtime/.
         unsafe { GetSystemPowerStatus(&mut status) }
             .map_err(|error| io::Error::other(error.to_string()))?;
         let ac_line = match status.ACLineStatus {

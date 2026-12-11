@@ -1,3 +1,8 @@
+//! Runtime nativo del video wallpaper: COM + Media Foundation en el hilo
+//! principal, message loop con timer de pausa, y guardas RAII. Todo el
+//! `unsafe` de este archivo asume: handles creados acá, liberados acá, y
+//! llamadas al player solo desde el hilo que lo creó.
+
 use std::{io, os::windows::ffi::OsStrExt, path::Path};
 use windows::{
     Win32::{
@@ -41,6 +46,8 @@ pub fn start(video: &Path, runtime_arg: &str) -> io::Result<()> {
 }
 
 pub fn play(path: &str) -> io::Result<()> {
+    // SAFETY: inicializa COM en este hilo (apartamento de un solo hilo, el
+    // que luego crea ventana y player); el par `CoUninitialize` es ComGuard.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
             .ok()
@@ -53,6 +60,8 @@ pub fn play(path: &str) -> io::Result<()> {
 fn play_inner(path: &Path) -> io::Result<()> {
     let stop = runtime_ipc::create_stop_event()?;
     let _stop = HandleGuard(stop);
+    // SAFETY: MFStartup va antes de crear player/ventana y su par es
+    // MediaFoundationGuard, creado apenas esta llamada tiene éxito.
     unsafe {
         MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(to_io)?;
     }
@@ -71,6 +80,8 @@ struct ComGuard;
 
 impl Drop for ComGuard {
     fn drop(&mut self) {
+        // SAFETY: solo existe si CoInitializeEx tuvo éxito en `play`, y
+        // este drop corre al final de ese mismo hilo, balanceando la init.
         unsafe { CoUninitialize() };
     }
 }
@@ -79,6 +90,8 @@ struct MediaFoundationGuard;
 
 impl Drop for MediaFoundationGuard {
     fn drop(&mut self) {
+        // SAFETY: la guarda solo se crea tras MFStartup exitoso y el orden
+        // de declaración la destruye después de player y ventana.
         unsafe {
             let _ = MFShutdown();
         }
@@ -89,6 +102,8 @@ struct HandleGuard(windows::Win32::Foundation::HANDLE);
 
 impl Drop for HandleGuard {
     fn drop(&mut self) {
+        // SAFETY: el guard es dueño único del handle del evento de stop
+        // desde create_stop_event hasta este drop, una sola vez.
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(self.0);
         }
@@ -99,6 +114,9 @@ struct WindowGuard(HWND);
 
 impl Drop for WindowGuard {
     fn drop(&mut self) {
+        // SAFETY: la ventana la creó create_wallpaper_window en este hilo
+        // y este guard es su único dueño; se destruye al salir play_inner
+        // (y el WM_DESTROY resultante publica el quit del message loop).
         unsafe {
             let _ = DestroyWindow(self.0);
         }
@@ -109,6 +127,8 @@ struct MediaPlayerGuard(IMFPMediaPlayer);
 
 impl Drop for MediaPlayerGuard {
     fn drop(&mut self) {
+        // SAFETY: el player es nuestro, vive en este hilo, y el guard es
+        // quien lo detiene y apaga antes de soltar la referencia COM.
         unsafe {
             let _ = self.0.Stop();
             let _ = self.0.Shutdown();
@@ -119,7 +139,11 @@ impl Drop for MediaPlayerGuard {
 fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
     let mut player = None;
     let callback = wallpaper_callback::create();
-    unsafe {
+    // SAFETY: `video` es un buffer terminado en nulo que vive hasta que
+    // vuelve la llamada (MF copia la ruta); `callback` es una interfaz
+    // COM viva durante la creación y MF toma su propia referencia; la
+    // ventana es la creada por create_wallpaper_window en este hilo.
+    let created = unsafe {
         MFPCreateMediaPlayer(
             PCWSTR(video.as_ptr()),
             true,
@@ -128,23 +152,28 @@ fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
             window,
             Some(&mut player),
         )
-        .map_err(to_io)?;
-        let player =
-            player.ok_or_else(|| io::Error::other("Media Foundation no creó el reproductor"))?;
-        let _ = player.SetMute(true);
-        Ok(player)
-    }
+    };
+    created.map_err(to_io)?;
+    let player =
+        player.ok_or_else(|| io::Error::other("Media Foundation no creó el reproductor"))?;
+    // SAFETY: el player recién creado en este hilo/apartamento es nuestro.
+    let _ = unsafe { player.SetMute(true) };
+    Ok(player)
 }
 
 const PAUSE_TIMER_ID: usize = 1;
 const PAUSE_CHECK_INTERVAL_MS: u32 = 1000;
 
 fn message_loop(window: HWND, player: &IMFPMediaPlayer) -> io::Result<()> {
+    // SAFETY: timer sobre nuestra ventana, creado y parado en este mismo
+    // hilo; el id es único dentro de la ventana (PAUSE_TIMER_ID).
     unsafe {
         SetTimer(window, PAUSE_TIMER_ID, PAUSE_CHECK_INTERVAL_MS, None);
     }
     let mut paused = false;
     let result = run_message_loop(window, player, &mut paused);
+    // SAFETY: mismo hilo/ventana que SetTimer; se mata antes de que la
+    // ventana pueda ser destruida por WindowGuard al salir de play_inner.
     unsafe {
         let _ = KillTimer(window, PAUSE_TIMER_ID);
     }
@@ -154,6 +183,8 @@ fn message_loop(window: HWND, player: &IMFPMediaPlayer) -> io::Result<()> {
 fn run_message_loop(window: HWND, player: &IMFPMediaPlayer, paused: &mut bool) -> io::Result<()> {
     let mut message = MSG::default();
     loop {
+        // SAFETY: `message` es una MSG local válida para recibir; el loop
+        // termina con WM_QUIT (0) o error (-1), nunca con punteros crudos.
         let result = unsafe { GetMessageW(&mut message, HWND::default(), 0, 0) };
         if result.0 == -1 {
             return Err(io::Error::last_os_error());
@@ -165,6 +196,8 @@ fn run_message_loop(window: HWND, player: &IMFPMediaPlayer, paused: &mut bool) -
             update_pause_state(player, paused, window);
             continue;
         }
+        // SAFETY: el mensaje salió de GetMessageW en este hilo; despacharlo
+        // invoca window_proc de nuestra ventana con parámetros de Windows.
         let _ = unsafe { DispatchMessageW(&message) };
     }
     Ok(())
@@ -181,6 +214,8 @@ fn update_pause_state(player: &IMFPMediaPlayer, paused: &mut bool, own_window: H
         battery.as_ref(),
         threshold,
     );
+    // SAFETY: `player` se creó en este hilo/apartamento y la pausa se
+    // decide solo desde el message loop de ese mismo hilo.
     if should_pause && !*paused {
         let _ = unsafe { player.Pause() };
         *paused = true;
@@ -215,35 +250,46 @@ fn is_desktop_class(class_name: &str) -> bool {
 }
 
 fn foreground_is_fullscreen(own_window: HWND) -> bool {
-    unsafe {
-        let foreground = GetForegroundWindow();
-        if foreground.0 == 0 || foreground == own_window {
-            return false;
-        }
-        if is_desktop_class(&class_name(foreground)) {
-            return false;
-        }
-        let mut rect = RECT::default();
-        if GetWindowRect(foreground, &mut rect).is_err() {
-            return false;
-        }
-        let monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return false;
-        }
-        rect.left <= info.rcMonitor.left
-            && rect.top <= info.rcMonitor.top
-            && rect.right >= info.rcMonitor.right
-            && rect.bottom >= info.rcMonitor.bottom
+    // SAFETY: sin punteros propios; GetForegroundWindow devuelve un HWND
+    // de solo lectura para esta llamada, o null si no hay ventana al frente.
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.0 == 0 || foreground == own_window {
+        return false;
     }
+    // Las clases del escritorio quedan excluidas antes de comparar
+    // rectángulos (ver is_desktop_class): Progman cubre el monitor pero
+    // no es una app a pantalla completa.
+    if is_desktop_class(&class_name(foreground)) {
+        return false;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` es una local válida para recibir el rectángulo; el
+    // HWND es de solo lectura.
+    let rect_ok = unsafe { GetWindowRect(foreground, &mut rect) };
+    if rect_ok.is_err() {
+        return false;
+    }
+    // SAFETY: idem, MonitorFromWindow solo mapea el HWND a su monitor.
+    let monitor = unsafe { MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` es una local con cbSize fijado antes de la llamada.
+    let info_ok = unsafe { GetMonitorInfoW(monitor, &mut info) };
+    if !info_ok.as_bool() {
+        return false;
+    }
+    rect.left <= info.rcMonitor.left
+        && rect.top <= info.rcMonitor.top
+        && rect.right >= info.rcMonitor.right
+        && rect.bottom >= info.rcMonitor.bottom
 }
 
 fn class_name(window: HWND) -> String {
     let mut name = [0u16; 128];
+    // SAFETY: buffer local de 128 u16; la API copia como máximo ese buffer
+    // y el largo devuelto se acota con max(0) al cortar.
     let length = unsafe { GetClassNameW(window, &mut name) };
     String::from_utf16_lossy(&name[..length.max(0) as usize])
 }

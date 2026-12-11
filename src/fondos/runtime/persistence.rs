@@ -1,3 +1,8 @@
+//! Persistencia del fondo en video tras reiniciar: último video aplicado
+//! en `%LOCALAPPDATA%\Mint\` + entrada en `HKCU\...\Run` que relanza el
+//! runtime al iniciar sesión. El registro es lo único con `unsafe`: cada
+//! llave abierta se cierra en el mismo ámbito.
+
 use std::{fs, io, path::Path, path::PathBuf};
 
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -52,125 +57,119 @@ pub fn autostart_status() -> Option<String> {
 }
 
 #[cfg(windows)]
-fn autostart_status_windows() -> Option<String> {
+fn open_run_key(
+    access: windows::Win32::System::Registry::REG_SAM_FLAGS,
+) -> io::Result<windows::Win32::System::Registry::HKEY> {
     use windows::{
-        Win32::System::Registry::{
-            HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_SZ, RegCloseKey, RegOpenKeyExW,
-            RegQueryValueExW,
-        },
+        Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, RegOpenKeyExW},
         core::PCWSTR,
     };
 
-    unsafe {
-        let mut key = HKEY::default();
-        let subkey = wide(RUN_SUBKEY);
-        if RegOpenKeyExW(
+    let mut key = HKEY::default();
+    let subkey = wide(RUN_SUBKEY);
+    // SAFETY: `subkey` y `key` son locales que viven durante la llamada
+    // síncrona; si abre, la ownership del handle pasa al llamante.
+    let opened = unsafe {
+        RegOpenKeyExW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey.as_ptr()),
             0,
-            KEY_QUERY_VALUE,
+            access,
             &mut key,
         )
-        .is_err()
-        {
-            return None;
-        }
-        let name = wide(RUN_VALUE_NAME);
-        let mut value_type = windows::Win32::System::Registry::REG_VALUE_TYPE::default();
-        let mut buffer = vec![0u8; 1024];
-        let mut size = buffer.len() as u32;
-        let result = RegQueryValueExW(
+    };
+    opened.ok().map_err(io::Error::other)?;
+    Ok(key)
+}
+
+#[cfg(windows)]
+fn autostart_status_windows() -> Option<String> {
+    use windows::{
+        Win32::System::Registry::{KEY_QUERY_VALUE, REG_SZ, RegCloseKey, RegQueryValueExW},
+        core::PCWSTR,
+    };
+
+    let key = open_run_key(KEY_QUERY_VALUE).ok()?;
+    let name = wide(RUN_VALUE_NAME);
+    let mut value_type = windows::Win32::System::Registry::REG_VALUE_TYPE::default();
+    let mut buffer = vec![0u8; 1024];
+    let mut size = buffer.len() as u32;
+    // SAFETY: buffers locales vivos durante la consulta; `size` entra con
+    // el capacidad del buffer y la API nunca escribe más allá de él. La
+    // llave se cierra justo después, haya o no error en la consulta.
+    let result = unsafe {
+        RegQueryValueExW(
             key,
             PCWSTR(name.as_ptr()),
             None,
             Some(&mut value_type),
             Some(buffer.as_mut_ptr()),
             Some(&mut size),
-        );
-        let _ = RegCloseKey(key);
-        if result.is_err() {
-            return None;
-        }
-        if value_type != REG_SZ {
-            return None;
-        }
-        buffer.truncate(size as usize);
-        let units: Vec<u16> = buffer
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        let text = String::from_utf16_lossy(&units);
-        let trimmed = text.trim_end_matches('\0').trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_string())
+        )
+    };
+    // SAFETY: es la llave abierta por open_run_key, aún sin cerrar.
+    let _ = unsafe { RegCloseKey(key) };
+    if result.is_err() {
+        return None;
     }
+    if value_type != REG_SZ {
+        return None;
+    }
+    buffer.truncate(size as usize);
+    let units: Vec<u16> = buffer
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    let trimmed = text.trim_end_matches('\0').trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 #[cfg(windows)]
 fn register_autostart() -> io::Result<()> {
     use windows::{
-        Win32::System::Registry::{
-            HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegOpenKeyExW,
-            RegSetValueExW,
-        },
+        Win32::System::Registry::{KEY_SET_VALUE, REG_SZ, RegCloseKey, RegSetValueExW},
         core::PCWSTR,
     };
 
     let exe = std::env::current_exe()?;
     let data = wide(&format!("\"{}\" __restore-last-wallpaper", exe.display()));
+    // SAFETY: `data` es un Vec<u16> vivo cuyo largo en bytes es exactamente
+    // len*2; la rebanada solo se usa en la llamada síncrona de abajo.
     let bytes = unsafe {
         std::slice::from_raw_parts(
             data.as_ptr().cast::<u8>(),
             data.len() * std::mem::size_of::<u16>(),
         )
     };
-    unsafe {
-        let mut key = HKEY::default();
-        let subkey = wide(RUN_SUBKEY);
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(subkey.as_ptr()),
-            0,
-            KEY_SET_VALUE,
-            &mut key,
-        )
+    let key = open_run_key(KEY_SET_VALUE)?;
+    let name = wide(RUN_VALUE_NAME);
+    // SAFETY: llave abierta por open_run_key, aún sin cerrar; `name` y
+    // `bytes` son buffers locales vivos durante la llamada síncrona.
+    let result = unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes)) }
         .ok()
-        .map_err(io::Error::other)?;
-        let name = wide(RUN_VALUE_NAME);
-        let result = RegSetValueExW(key, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes))
-            .ok()
-            .map_err(io::Error::other);
-        let _ = RegCloseKey(key);
-        result
-    }
+        .map_err(io::Error::other);
+    // SAFETY: es la misma llave de open_run_key, se cierra una sola vez.
+    let _ = unsafe { RegCloseKey(key) };
+    result
 }
 
 #[cfg(windows)]
 fn unregister_autostart() {
     use windows::{
-        Win32::System::Registry::{
-            HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
-        },
+        Win32::System::Registry::{KEY_SET_VALUE, RegCloseKey, RegDeleteValueW},
         core::PCWSTR,
     };
 
-    unsafe {
-        let mut key = HKEY::default();
-        let subkey = wide(RUN_SUBKEY);
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(subkey.as_ptr()),
-            0,
-            KEY_SET_VALUE,
-            &mut key,
-        )
-        .is_ok()
-        {
-            let name = wide(RUN_VALUE_NAME);
-            let _ = RegDeleteValueW(key, PCWSTR(name.as_ptr()));
-            let _ = RegCloseKey(key);
-        }
+    if let Ok(key) = open_run_key(KEY_SET_VALUE) {
+        let name = wide(RUN_VALUE_NAME);
+        // SAFETY: llave abierta por open_run_key y buffer local vivo
+        // durante el borrado síncrono del valor.
+        let _ = unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) };
+        // SAFETY: es la misma llave de open_run_key, se cierra una vez.
+        let _ = unsafe { RegCloseKey(key) };
     }
 }
 

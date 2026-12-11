@@ -137,6 +137,8 @@ pub enum MediaKind {
     Video,
 }
 
+/// Excepción documentada fuera de `fondos/runtime/`: único `unsafe` de
+/// este archivo. Aplica el fondo estático con la API de Windows.
 #[cfg(windows)]
 fn set_static_image(path: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -144,6 +146,9 @@ fn set_static_image(path: &Path) -> io::Result<()> {
         SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
     };
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` es un buffer propio, terminado en nulo, que vive lo
+    // que dura la llamada; SystemParametersInfoW copia la ruta de forma
+    // síncrona y no retiene el puntero.
     unsafe {
         SystemParametersInfoW(
             SPI_SETDESKWALLPAPER,
