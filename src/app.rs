@@ -2,16 +2,19 @@ use std::{error::Error, io, sync::mpsc, time::Duration};
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("__mint_wallpaper_runtime") {
-        return crate::fondos::runtime::run(args.next().ok_or("falta la ruta del video")?)
-            .map_err(Into::into);
-    }
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
+    let command = args.next();
+    match command.as_deref() {
+        Some("__mint_wallpaper_runtime") => {
+            crate::fondos::runtime::run(args.next().ok_or("falta la ruta del video")?)?
+        }
         Some("wallpaper") => crate::fondos::apply(required_path(args.next())?)?,
         Some("restore-wallpaper") => crate::fondos::restore()?,
         Some("music") => run_music(required_path(args.next())?)?,
-        _ => print_help(),
+        Some("help" | "--help" | "-h") | None => print_help(),
+        Some(other) => {
+            print_help();
+            return Err(format!("comando desconocido: {other}").into());
+        }
     }
     Ok(())
 }
@@ -24,9 +27,16 @@ fn run_music(folder: String) -> Result<(), Box<dyn Error>> {
     let mut player = crate::musica::Player::new()?;
     let total = player.load_folder(folder)?;
     println!("Pistas encontradas: {total}");
+    report_notices(&mut player);
     player.play();
     control_loop(&mut player)?;
     Ok(())
+}
+
+fn report_notices(player: &mut crate::musica::Player) {
+    for notice in player.take_notices() {
+        eprintln!("Mint: {notice}");
+    }
 }
 
 fn control_loop(player: &mut crate::musica::Player) -> io::Result<()> {
@@ -41,12 +51,16 @@ fn control_loop(player: &mut crate::musica::Player) -> io::Result<()> {
     });
     loop {
         player.advance_if_finished()?;
+        report_notices(player);
         match receiver.recv_timeout(Duration::from_millis(100)) {
-            Ok(Ok(line)) if dispatch(player, &line)? => return Ok(()),
+            Ok(Ok(line)) => {
+                if dispatch(player, &line)? {
+                    return Ok(());
+                }
+            }
             Ok(Err(error)) => return Err(error),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-            _ => {}
         }
     }
 }
@@ -62,7 +76,11 @@ fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> 
         "anterior" | "previous" | "prev" => {
             player.previous()?;
         }
-        "aleatorio" => player.set_shuffle(parts.next() == Some("on"))?,
+        "aleatorio" => match parts.next() {
+            Some("on") => player.set_shuffle(true)?,
+            Some("off") => player.set_shuffle(false)?,
+            _ => println!("Uso: aleatorio on|off"),
+        },
         "volume" => apply_volume(player, parts.next())?,
         "quit" | "exit" => return Ok(true),
         _ => println!("Comando desconocido"),

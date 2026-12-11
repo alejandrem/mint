@@ -7,6 +7,7 @@ pub struct Player {
     sink: Sink,
     playlist: Playlist,
     volume: f32,
+    notices: Vec<String>,
 }
 
 impl Player {
@@ -19,23 +20,52 @@ impl Player {
             sink,
             playlist: Playlist::default(),
             volume: 1.0,
+            notices: Vec::new(),
         })
     }
 
     pub fn load_folder(&mut self, folder: impl AsRef<Path>) -> io::Result<usize> {
-        self.playlist = Playlist::new(MusicLibrary::scan(folder)?.into_tracks());
-        self.sink.clear();
-        self.load_current()?;
+        let library = MusicLibrary::scan(folder)?;
+        self.notices.extend(library.warnings().iter().cloned());
+        self.playlist = Playlist::new(library.into_tracks());
+        self.reload_current();
         Ok(self.playlist.track_count())
     }
 
-    fn load_current(&self) -> io::Result<()> {
-        if let Some(track) = self.playlist.current() {
-            self.append_track(track)?;
-            self.sink.set_volume(self.volume);
-            self.sink.play();
+    /// Devuelve y vacia los avisos acumulados (pistas omitidas, carpetas
+    /// ilegibles) para que quien use el reproductor decida como mostrarlos.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Vacia la cola y carga la pista actual; al cambiar de pista la musica
+    /// siempre se reanuda, incluso si estaba en pausa.
+    fn reload_current(&mut self) -> bool {
+        self.sink.clear();
+        self.load_playable()
+    }
+
+    /// Carga la pista actual; si no se puede abrir o decodificar, la omite,
+    /// guarda un aviso y prueba con la siguiente. Devuelve `false` si se
+    /// acabaron las pistas sin encontrar una reproducible.
+    fn load_playable(&mut self) -> bool {
+        while let Some(track) = self.playlist.current().cloned() {
+            match self.append_track(&track) {
+                Ok(()) => {
+                    self.sink.set_volume(self.volume);
+                    self.sink.play();
+                    return true;
+                }
+                Err(error) => {
+                    let path = track.0.display();
+                    self.notices.push(format!("se omitio {path}: {error}"));
+                    if self.playlist.next_track().is_none() {
+                        return false;
+                    }
+                }
+            }
         }
-        Ok(())
+        false
     }
 
     fn append_track(&self, track: &Track) -> io::Result<()> {
@@ -60,24 +90,19 @@ impl Player {
         if self.playlist.next_track().is_none() {
             return Ok(false);
         }
-        self.sink.clear();
-        self.load_current()?;
-        Ok(true)
+        Ok(self.reload_current())
     }
 
     pub fn previous(&mut self) -> io::Result<bool> {
         if self.playlist.previous().is_none() {
             return Ok(false);
         }
-        self.sink.clear();
-        self.load_current()?;
-        Ok(true)
+        Ok(self.reload_current())
     }
 
     pub fn advance_if_finished(&mut self) -> io::Result<()> {
         if self.sink.empty() && self.playlist.advance_after_finish().is_some() {
-            self.sink.clear();
-            self.load_current()?;
+            self.reload_current();
         }
         Ok(())
     }

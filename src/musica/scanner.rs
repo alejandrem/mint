@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ pub struct Track(pub PathBuf);
 #[derive(Clone, Debug, Default)]
 pub struct MusicLibrary {
     tracks: Vec<Track>,
+    warnings: Vec<String>,
 }
 
 impl MusicLibrary {
@@ -22,6 +24,7 @@ impl MusicLibrary {
             }
             return Ok(Self {
                 tracks: vec![Track(root.to_path_buf())],
+                warnings: Vec::new(),
             });
         }
         if !root.is_dir() {
@@ -30,22 +33,44 @@ impl MusicLibrary {
                 "carpeta no encontrada",
             ));
         }
-        let mut tracks = Vec::new();
-        Self::visit(root, &mut tracks)?;
-        tracks.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(Self { tracks })
+        let mut library = Self::default();
+        let mut visited = HashSet::new();
+        library.visit(root, &mut visited)?;
+        library.tracks.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(library)
     }
 
-    fn visit(folder: &Path, tracks: &mut Vec<Track>) -> io::Result<()> {
+    /// Recorre `folder` de forma recursiva. Solo falla si no se puede leer la
+    /// carpeta raiz; los problemas en subcarpetas o entradas se guardan como
+    /// avisos y el recorrido continua. Cada carpeta se visita una sola vez
+    /// (por su ruta canonica), asi que los ciclos de symlinks o junctions no
+    /// provocan recursion infinita.
+    fn visit(&mut self, folder: &Path, visited: &mut HashSet<PathBuf>) -> io::Result<()> {
+        if !visited.insert(fs::canonicalize(folder)?) {
+            return Ok(());
+        }
         for entry in fs::read_dir(folder)? {
-            let path = entry?.path();
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(error) => {
+                    self.warn(folder, &error);
+                    continue;
+                }
+            };
             if path.is_dir() {
-                Self::visit(&path, tracks)?;
+                if let Err(error) = self.visit(&path, visited) {
+                    self.warn(&path, &error);
+                }
             } else if Self::is_audio(&path) {
-                tracks.push(Track(path));
+                self.tracks.push(Track(path));
             }
         }
         Ok(())
+    }
+
+    fn warn(&mut self, path: &Path, error: &io::Error) {
+        self.warnings
+            .push(format!("se omitio {}: {error}", path.display()));
     }
 
     fn is_audio(path: &Path) -> bool {
@@ -54,12 +79,15 @@ impl MusicLibrary {
             .is_some_and(|ext| {
                 ["mp3", "wav", "ogg", "flac", "aiff", "aif", "m4a"]
                     .iter()
-                    .any(|known| ext.eq_ignore_ascii_case(known.trim()))
+                    .any(|known| ext.eq_ignore_ascii_case(known))
             })
     }
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
     pub fn into_tracks(self) -> Vec<Track> {
         self.tracks
@@ -69,15 +97,15 @@ impl MusicLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
     fn fixture() -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "mint-music-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "mint-music-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(path.join("nested")).unwrap();
         fs::write(path.join("song.MP3"), []).unwrap();
@@ -111,6 +139,34 @@ mod tests {
     fn into_tracks_returns_scanned_items() {
         let path = fixture();
         assert_eq!(MusicLibrary::scan(&path).unwrap().into_tracks().len(), 2);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn a_clean_scan_has_no_warnings() {
+        let path = fixture();
+        assert!(MusicLibrary::scan(&path).unwrap().warnings().is_empty());
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn visiting_the_same_folder_twice_does_not_duplicate_tracks() {
+        let path = fixture();
+        let mut library = MusicLibrary::default();
+        let mut visited = HashSet::new();
+        library.visit(&path, &mut visited).unwrap();
+        library.visit(&path, &mut visited).unwrap();
+        assert_eq!(library.tracks().len(), 2);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loops_do_not_recurse_forever() {
+        let path = fixture();
+        std::os::unix::fs::symlink(&path, path.join("nested/loop")).unwrap();
+        let library = MusicLibrary::scan(&path).unwrap();
+        assert_eq!(library.tracks().len(), 2);
         fs::remove_dir_all(path).unwrap();
     }
 }
