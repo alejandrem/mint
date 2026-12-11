@@ -35,14 +35,14 @@ impl Playlist {
         self.random
     }
 
-    pub fn next(&mut self) -> Option<&Track> {
+    pub fn next_track(&mut self) -> Option<&Track> {
         let index = next_index(self.current, self.order.len())?;
         self.current = Some(index);
         self.current()
     }
 
     pub fn advance_after_finish(&mut self) -> Option<&Track> {
-        self.next()
+        self.next_track()
     }
 
     pub fn previous(&mut self) -> Option<&Track> {

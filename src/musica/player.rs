@@ -56,8 +56,8 @@ impl Player {
         Ok(())
     }
 
-    pub fn next(&mut self) -> io::Result<bool> {
-        if self.playlist.next().is_none() {
+    pub fn next_track(&mut self) -> io::Result<bool> {
+        if self.playlist.next_track().is_none() {
             return Ok(false);
         }
         self.sink.clear();

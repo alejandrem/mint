@@ -8,7 +8,7 @@ fn tracks(names: &[&str]) -> Vec<Track> {
 fn empty_playlist_has_no_current_next_or_previous() {
     let mut list = Playlist::new(vec![]);
     assert!(list.current().is_none());
-    assert!(list.next().is_none());
+    assert!(list.next_track().is_none());
     assert!(list.previous().is_none());
     list.set_random(true);
     assert!(list.order().is_empty());
@@ -19,14 +19,14 @@ fn one_track_stays_at_both_navigation_edges() {
     let only = Track("one.mp3".into());
     let mut list = Playlist::new(vec![only.clone()]);
     assert_eq!(list.current(), Some(&only));
-    assert!(list.next().is_none());
+    assert!(list.next_track().is_none());
     assert_eq!(list.previous(), Some(&only));
 }
 
 #[test]
 fn toggling_random_preserves_current_and_history() {
     let mut list = Playlist::new(tracks(&["a", "b", "c", "d"]));
-    list.next();
+    list.next_track();
     let current = list.current().unwrap().clone();
     let history = list.order()[..2].to_vec();
     list.set_random(true);
@@ -48,9 +48,9 @@ fn repeated_random_state_does_not_reorder_the_queue() {
 fn disabling_random_sorts_only_unplayed_tracks() {
     let all = tracks(&["a", "b", "c", "d"]);
     let mut list = Playlist::new(all.clone());
-    list.next();
+    list.next_track();
     list.set_random(true);
-    list.next();
+    list.next_track();
     let current = list.current().unwrap().clone();
     let history = list.order()[..=2].to_vec();
     let expected: Vec<_> = all
