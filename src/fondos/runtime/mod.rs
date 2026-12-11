@@ -37,3 +37,20 @@ pub fn run(video: String) -> io::Result<()> {
 #[cfg(windows)]
 #[path = "runtime_windows.rs"]
 mod native;
+
+#[cfg(windows)]
+pub(super) struct WallpaperOperationGuard {
+    _native: native::WallpaperOperationGuard,
+}
+
+#[cfg(not(windows))]
+pub(super) struct WallpaperOperationGuard;
+
+pub(super) fn lock_wallpaper_operation() -> io::Result<WallpaperOperationGuard> {
+    #[cfg(windows)]
+    return Ok(WallpaperOperationGuard {
+        _native: native::lock_wallpaper_operation()?,
+    });
+    #[cfg(not(windows))]
+    Ok(WallpaperOperationGuard)
+}

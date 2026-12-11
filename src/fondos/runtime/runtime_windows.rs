@@ -7,7 +7,7 @@ use windows::{
             MFShutdown, MFStartup,
         },
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
-        UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, MSG},
+        UI::WindowsAndMessaging::{DestroyWindow, DispatchMessageW, GetMessageW, MSG},
     },
     core::PCWSTR,
 };
@@ -16,6 +16,15 @@ mod desktop_host;
 mod runtime_ipc;
 mod wallpaper_callback;
 use desktop_host::create_wallpaper_window;
+pub(super) struct WallpaperOperationGuard {
+    _guard: runtime_ipc::WallpaperOperationGuard,
+}
+
+pub(super) fn lock_wallpaper_operation() -> io::Result<WallpaperOperationGuard> {
+    Ok(WallpaperOperationGuard {
+        _guard: runtime_ipc::WallpaperOperationGuard::acquire()?,
+    })
+}
 
 pub fn signal_stop() -> io::Result<()> {
     runtime_ipc::signal_stop()
@@ -31,30 +40,74 @@ pub fn play(path: &str) -> io::Result<()> {
             .ok()
             .map_err(to_io)?;
     }
-    let result = play_inner(Path::new(path));
-    unsafe {
-        CoUninitialize();
-    }
-    result
+    let _com = ComGuard;
+    play_inner(Path::new(path))
 }
 
 fn play_inner(path: &Path) -> io::Result<()> {
     let stop = runtime_ipc::create_stop_event()?;
+    let _stop = HandleGuard(stop);
     unsafe {
         MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(to_io)?;
     }
+    let _media_foundation = MediaFoundationGuard;
     let window = create_wallpaper_window()?;
+    let _window = WindowGuard(window);
     runtime_ipc::close_when_signaled(window);
     let video = wide_os(path);
     let player = create_player(&video, window)?;
+    let _player = MediaPlayerGuard(player);
     message_loop()?;
-    unsafe {
-        let _ = player.Stop();
-        let _ = player.Shutdown();
-        let _ = MFShutdown();
-        let _ = windows::Win32::Foundation::CloseHandle(stop);
-    }
     Ok(())
+}
+
+struct ComGuard;
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+struct MediaFoundationGuard;
+
+impl Drop for MediaFoundationGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = MFShutdown();
+        }
+    }
+}
+
+struct HandleGuard(windows::Win32::Foundation::HANDLE);
+
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+struct WindowGuard(HWND);
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
+}
+
+struct MediaPlayerGuard(IMFPMediaPlayer);
+
+impl Drop for MediaPlayerGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.Stop();
+            let _ = self.0.Shutdown();
+        }
+    }
 }
 
 fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
@@ -80,7 +133,14 @@ fn create_player(video: &[u16], window: HWND) -> io::Result<IMFPMediaPlayer> {
 fn message_loop() -> io::Result<()> {
     let mut message = MSG::default();
     unsafe {
-        while GetMessageW(&mut message, HWND::default(), 0, 0).as_bool() {
+        loop {
+            let result = GetMessageW(&mut message, HWND::default(), 0, 0);
+            if result.0 == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            if !result.as_bool() {
+                break;
+            }
             let _ = DispatchMessageW(&message);
         }
     }

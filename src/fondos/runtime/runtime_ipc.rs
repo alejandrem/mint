@@ -8,10 +8,13 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM},
+        Foundation::{
+            CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            WPARAM,
+        },
         System::Threading::{
-            CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SYNCHRONIZATION_ACCESS_RIGHTS,
-            SetEvent, WaitForSingleObject,
+            CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, ReleaseMutex,
+            SYNCHRONIZATION_ACCESS_RIGHTS, SetEvent, WaitForSingleObject,
         },
     },
     core::PCWSTR,
@@ -19,6 +22,7 @@ use windows::{
 
 pub const STOP_EVENT: &str = "Local\\MintWallpaperRuntimeStop";
 const READY_EVENT: &str = "Local\\MintWallpaperRuntimeReady";
+const WALLPAPER_MUTEX: &str = "Local\\MintWallpaperOperation";
 const STATUS_ENV: &str = "MINT_WALLPAPER_STARTUP_STATUS";
 
 pub fn signal_stop() -> io::Result<()> {
@@ -93,6 +97,38 @@ pub fn start(video: &Path, runtime_arg: &str) -> io::Result<()> {
     }
     let _ = std::fs::remove_file(executable);
     Err(io::Error::last_os_error())
+}
+
+pub(super) struct WallpaperOperationGuard(windows::Win32::Foundation::HANDLE);
+
+impl WallpaperOperationGuard {
+    pub(super) fn acquire() -> io::Result<Self> {
+        Self::acquire_named(WALLPAPER_MUTEX)
+    }
+
+    fn acquire_named(name: &str) -> io::Result<Self> {
+        let name = wide(name);
+        let mutex = unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())).map_err(to_io)? };
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "ya se está realizando otra operación de fondos; inténtalo de nuevo en 10 segundos",
+            ));
+        }
+        Ok(Self(mutex))
+    }
+}
+
+impl Drop for WallpaperOperationGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
 }
 
 fn stage_runtime_executable() -> io::Result<PathBuf> {
@@ -215,6 +251,74 @@ fn to_io(error: windows::core::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_MUTEX: AtomicU64 = AtomicU64::new(0);
+    const CHILD_MUTEX_ENV: &str = "MINT_TEST_WALLPAPER_MUTEX_NAME";
+    const CHILD_MUTEX_TEST: &str = concat!(
+        "fondos::runtime::native::runtime_ipc::tests::",
+        "wallpaper_mutex_rejects_a_concurrent_process"
+    );
+
+    #[test]
+    fn wallpaper_mutex_rejects_a_second_owner_and_can_be_reacquired_after_drop() {
+        let name = format!(
+            "Local\\MintWallpaperOperationTest-{}-{}",
+            std::process::id(),
+            NEXT_MUTEX.fetch_add(1, Ordering::Relaxed)
+        );
+        let first = WallpaperOperationGuard::acquire_named(&name).unwrap();
+
+        let error = match WallpaperOperationGuard::acquire_named(&name) {
+            Ok(_) => panic!(
+                "a second wallpaper operation must be rejected while the first owns the mutex"
+            ),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(error.to_string().contains("10 segundos"));
+
+        drop(first);
+        let retry = WallpaperOperationGuard::acquire_named(&name).unwrap();
+        drop(retry);
+    }
+
+    #[test]
+    fn wallpaper_mutex_rejects_a_concurrent_process() {
+        if let Some(name) = std::env::var_os(CHILD_MUTEX_ENV) {
+            let error =
+                match WallpaperOperationGuard::acquire_named(name.to_string_lossy().as_ref()) {
+                    Ok(_) => panic!("another process owns the wallpaper mutex"),
+                    Err(error) => error,
+                };
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            return;
+        }
+
+        let name = format!(
+            "Local\\MintWallpaperOperationProcessTest-{}-{}",
+            std::process::id(),
+            NEXT_MUTEX.fetch_add(1, Ordering::Relaxed)
+        );
+        let owner = WallpaperOperationGuard::acquire_named(&name).unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(CHILD_MUTEX_TEST)
+            .env(CHILD_MUTEX_ENV, &name)
+            .output()
+            .unwrap();
+
+        assert!(
+            output.status.success(),
+            "child test failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        drop(owner);
+    }
 
     #[test]
     fn runtime_is_staged_as_a_separate_executable_copy() {

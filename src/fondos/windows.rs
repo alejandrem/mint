@@ -1,11 +1,52 @@
 use std::{io, path::Path};
 
 pub fn apply(path: impl AsRef<Path>) -> io::Result<()> {
-    apply_with(path, &mut WindowsTarget)
+    let file = path.as_ref();
+    if !file.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no existe el archivo",
+        ));
+    }
+    media_kind(file)?;
+    apply_with_operation_lock(
+        file,
+        &mut WindowsTarget,
+        super::runtime::lock_wallpaper_operation,
+    )
+}
+
+fn apply_with_operation_lock<T, G>(
+    file: &Path,
+    target: &mut T,
+    acquire: impl FnOnce() -> io::Result<G>,
+) -> io::Result<()>
+where
+    T: WallpaperTarget,
+{
+    with_wallpaper_operation_lock(acquire, || apply_with(file, target))
+}
+
+fn restore_with_operation_lock<T, G>(
+    target: &mut T,
+    acquire: impl FnOnce() -> io::Result<G>,
+) -> io::Result<()>
+where
+    T: WallpaperTarget,
+{
+    with_wallpaper_operation_lock(acquire, || restore_with(target))
+}
+
+fn with_wallpaper_operation_lock<G>(
+    acquire: impl FnOnce() -> io::Result<G>,
+    operation: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let _operation_lock = acquire()?;
+    operation()
 }
 
 pub fn restore() -> io::Result<()> {
-    restore_with(&mut WindowsTarget)
+    restore_with_operation_lock(&mut WindowsTarget, super::runtime::lock_wallpaper_operation)
 }
 
 pub fn restore_with(target: &mut impl WallpaperTarget) -> io::Result<()> {
