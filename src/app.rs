@@ -18,12 +18,28 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             reject_extra_args(&mut args)?;
             crate::fondos::restore()?;
         }
+        Some("__restore-last-wallpaper") => {
+            reject_extra_args(&mut args)?;
+            restore_last_wallpaper()?;
+        }
+        Some("bateria" | "battery") => {
+            reject_extra_args(&mut args)?;
+            run_bateria()?;
+        }
+        Some("wallpaper-status") => {
+            reject_extra_args(&mut args)?;
+            run_wallpaper_status();
+        }
+        Some(command) if command.starts_with("wallpaper-bat-") => {
+            reject_extra_args(&mut args)?;
+            run_wallpaper_bat(command)?;
+        }
         Some("music") => {
             let path = required_path(args.next())?;
             reject_extra_args(&mut args)?;
             run_music(path)?;
         }
-        Some("help" | "--help" | "-h") | None => {
+        Some("mint" | "--mint" | "-m" | "help" | "--help" | "-h") | None => {
             reject_extra_args(&mut args)?;
             print_help();
         }
@@ -32,6 +48,60 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             return Err(format!("comando desconocido: {other}").into());
         }
     }
+    Ok(())
+}
+
+fn run_bateria() -> Result<(), Box<dyn Error>> {
+    let status = crate::miniconsultas::bateria::read()?;
+    println!("{}", crate::miniconsultas::bateria::format_status(&status));
+    Ok(())
+}
+
+fn run_wallpaper_status() {
+    match crate::fondos::runtime::load_video_wallpaper() {
+        Some(path) => println!("wallpaper-persistencia: {}", path.display()),
+        None => println!("wallpaper-persistencia: ninguna"),
+    }
+    match crate::fondos::runtime::autostart_status() {
+        Some(command) => println!("autostart: registrado ({command})"),
+        None => println!("autostart: no registrado"),
+    }
+}
+
+fn parse_wallpaper_bat(command: &str) -> Option<u8> {
+    let value = command
+        .strip_prefix("wallpaper-bat-")?
+        .parse::<u16>()
+        .ok()
+        .filter(|value| *value <= 100)?;
+    Some(value as u8)
+}
+
+fn run_wallpaper_bat(command: &str) -> Result<(), Box<dyn Error>> {
+    let threshold = parse_wallpaper_bat(command).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "uso: wallpaper-bat-<0..100> (0 desactiva la pausa por batería)",
+        )
+    })?;
+    crate::miniconsultas::bateria::save_threshold(threshold)?;
+    if threshold == 0 {
+        println!("Pausa por batería desactivada");
+    } else {
+        println!("El fondo en video se pausará al llegar a {threshold}% de batería (sin CA)");
+    }
+    Ok(())
+}
+
+fn restore_last_wallpaper() -> Result<(), Box<dyn Error>> {
+    let Some(path) = crate::fondos::runtime::load_video_wallpaper() else {
+        return Ok(());
+    };
+    if !path.is_file() {
+        crate::fondos::runtime::clear_video_wallpaper();
+        return Ok(());
+    }
+    crate::fondos::apply(path)?;
     Ok(())
 }
 
@@ -154,9 +224,7 @@ fn parse_volume(value: Option<&str>) -> io::Result<u16> {
 }
 
 fn print_help() {
-    println!(
-        "Mint\n  mint music <carpeta-o-archivo>\n  mint wallpaper <imagen-o-video>\n  mint restore-wallpaper"
-    );
+    crate::miniconsultas::ayuda::imprimir();
 }
 
 #[cfg(test)]
@@ -174,5 +242,18 @@ mod tests {
         assert_eq!(parse_volume(Some("200")).unwrap(), 200);
         assert!(parse_volume(Some("201")).is_err());
         assert!(parse_volume(Some("loud")).is_err());
+    }
+
+    #[test]
+    fn wallpaper_bat_command_validates_the_range() {
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat-50"), Some(50));
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat-0"), Some(0));
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat-100"), Some(100));
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat-101"), None);
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat--1"), None);
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat-abc"), None);
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat-"), None);
+        assert_eq!(parse_wallpaper_bat("wallpaper-bat"), None);
+        assert_eq!(parse_wallpaper_bat("bateria"), None);
     }
 }
