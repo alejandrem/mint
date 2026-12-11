@@ -6,7 +6,7 @@ Reproductor de musica local y control de fondos de escritorio, escrito en Rust. 
 
 - Rust y Cargo (stable).
 - Windows para cambiar el fondo del escritorio.
-- Lite Wallpaper instalado para fondos WebP y videos. Mint detecta `LiteWallpaper.Runtime.exe` junto al programa o en `%LOCALAPPDATA%\Programs\LiteWallpaper`. Tambien puedes indicar la ruta con `MINT_LITE_WALLPAPER_RUNTIME`.
+- Windows 10/11 para cambiar el fondo y reproducir video. Mint usa su propio runtime y Media Foundation incluida en Windows.
 
 ## Comandos esenciales
 
@@ -23,7 +23,7 @@ cargo run -- music "C:\Users\aleja\OneDrive\Music\cancion.mp3"
 cargo run -- wallpaper "C:\Users\aleja\Pictures\fondo.png"
 cargo run -- wallpaper "C:\Users\aleja\Videos\fondo.mp4"
 
-# Restaurar el fondo desde Lite Wallpaper
+# Detener el video y mostrar de nuevo el fondo de Windows
 cargo run -- restore-wallpaper
 
 # Ejecutar verificaciones
@@ -43,11 +43,15 @@ Mientras corre el reproductor, escribe un comando y presiona Enter:
 
 El reproductor reconoce MP3, WAV, OGG, FLAC, AIFF, AIF y M4A. Escanea carpetas de forma recursiva y tambien acepta un archivo individual.
 
-Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. WebP y videos (`.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.avi`, `.wmv`) usan Lite Wallpaper.
+Los fondos estaticos PNG, JPG/JPEG, BMP, GIF y TIFF se aplican con la API de Windows. **Formatos de video aceptados:** MP4, M4V, MOV, MKV, WebM, AVI y WMV. Se reproducen en una copia temporal del ejecutable de Mint, integrada debajo de los iconos; esto permite recompilar Mint mientras un video sigue activo. Media Foundation de Windows decodifica el contenido, así que la reproducción depende de los códecs disponibles en Windows y sus extensiones instaladas. El audio se silencia y la reproducción vuelve al inicio al terminar.
+
+Mint activa DPI por monitor antes de crear la ventana del video para dimensionarla en pixeles fisicos y cubrir el escritorio tambien con escalado de pantalla.
+
+WebP se decodifica dentro de Mint y se convierte a BMP para aplicar la imagen con la API de Windows. El archivo convertido se guarda en `%LOCALAPPDATA%\Mint\wallpapers`.
 
 ### Limite de restauracion de fondos estaticos
 
-Las imagenes aplicadas directamente con la API de Windows no se guardan en la configuracion de Lite Wallpaper. Por eso `restore-wallpaper` puede detener/restaurar un fondo vivo administrado por Lite Wallpaper, pero no deshace una imagen estatica ni recupera la imagen previa o el fondo original de Windows. Aplica otra imagen para cambiar ese fondo.
+Las imagenes estaticas se aplican directamente con la API de Windows. `restore-wallpaper` detiene el video y deja visible el fondo estatico que estaba debajo; no recupera una imagen anterior reemplazada por otro fondo estatico.
 
 ## Estructura
 
@@ -67,7 +71,17 @@ src/
     |-- mod.rs                 # API de fondos
     |-- windows.rs             # Seleccion y aplicacion en Windows
     |-- windows_tests.rs       # Pruebas unitarias de formatos
-    `-- lite_wallpaper.rs      # Integracion con Lite Wallpaper
+    |-- webp.rs                # Decodificacion WebP a una imagen compatible con Windows
+    `-- runtime/
+        |-- mod.rs             # Lanzamiento y control del runtime de Mint
+        |-- runtime_windows.rs # Media Foundation y ciclo de vida del reproductor
+        |-- runtime_ipc.rs     # Señales de inicio y cierre del proceso
+        |-- wallpaper_callback.rs # Eventos de reproducción y repetición
+        |-- dpi_awareness.rs    # Inicialización DPI por monitor
+        |-- desktop_layout.rs  # Prioridad de capas Progman/WorkerW
+        |-- display.rs         # Validación de dimensiones físicas
+        |-- desktop_parent.rs  # Selección de Progman/WorkerW en Windows reciente
+        `-- desktop_host.rs    # Ventana integrada al escritorio de Windows
 
 tests/
 |-- music_flow.rs              # Escaneo de biblioteca
@@ -75,7 +89,9 @@ tests/
 |-- wallpaper.rs               # Integracion de pruebas de fondos
 `-- wallpaper/
     |-- flow.rs                 # Formatos admitidos y ruteo
-    `-- static_replacement.rs   # Transicion de video a imagen
+    |-- static_replacement.rs   # Transicion de video a imagen
+    |-- desktop_flow.rs        # Video, reemplazos y restore de extremo a extremo
+    `-- dpi_awareness.rs       # DPI por monitor en Windows
 
 docs/
 `-- bugs resueltos.md          # Incidentes y correcciones conocidas
@@ -87,7 +103,7 @@ docs/
 
 `main.rs` delega a `app.rs`. `music` escanea la ruta y crea una lista; `Player` la envia al dispositivo de audio y procesa los controles de consola. `Playlist` conserva el historial para que cambiar el modo aleatorio no reinicie la pista actual.
 
-`wallpaper` valida la ruta y el formato, y envia el archivo al backend correspondiente. El E2E usa un destino simulado para comprobar la seleccion y el ruteo sin reemplazar el fondo del equipo durante las pruebas.
+`wallpaper` valida la ruta y el formato, detiene el video anterior si hace falta y usa el backend nativo de Windows. El video permanece activo hasta cambiar el fondo o ejecutar `restore-wallpaper`.
 
 ## CI
 

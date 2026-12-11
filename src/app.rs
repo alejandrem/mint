@@ -2,6 +2,11 @@ use std::{error::Error, io, sync::mpsc, time::Duration};
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("__mint_wallpaper_runtime") {
+        return crate::fondos::runtime::run(args.next().ok_or("falta la ruta del video")?)
+            .map_err(Into::into);
+    }
+    let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("wallpaper") => crate::fondos::apply(required_path(args.next())?)?,
         Some("restore-wallpaper") => crate::fondos::restore()?,
@@ -52,7 +57,7 @@ fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> 
         "play" => player.play(),
         "pause" => player.pause(),
         "siguiente" | "next" => {
-            player.next()?;
+            player.next_track()?;
         }
         "anterior" | "previous" | "prev" => {
             player.previous()?;
