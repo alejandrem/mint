@@ -7,7 +7,8 @@ USO:
     cargo run -- <comando>          (en desarrollo)
 
 COMANDOS:
-    music <carpeta-o-archivo>       Reproducir música local (recursivo)
+    music <carpeta-o-archivo>       Reproducir música local (recursivo, incluye MIDI)
+    bucle on|off                    Repetir la lista al llegar al final (en el reproductor)
     wallpaper <imagen-o-video>      Poner imagen o video como fondo
     restore-wallpaper               Detener el video y borrar su persistencia
     wallpaper-status                Mostrar persistencia y autostart del fondo
@@ -16,7 +17,6 @@ COMANDOS:
 
     wallpaper-bat-<0..100>          Pausar el fondo en video a ese % sin CA
                                     (0 desactiva la pausa por batería)
-     wallpaper-status               mostrar el estado actual del fondo 
 OPCIONES:
     -h, --help                      Mostrar esta ayuda
     mint                            Mostrar esta ayuda
@@ -34,6 +34,7 @@ mod tests {
     fn help_lists_every_command() {
         for command in [
             "music",
+            "bucle",
             "wallpaper",
             "restore-wallpaper",
             "wallpaper-status",

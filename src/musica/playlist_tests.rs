@@ -63,3 +63,44 @@ fn disabling_random_sorts_only_unplayed_tracks() {
     assert_eq!(&list.order()[..3], &history);
     assert_eq!(&list.order()[3..], expected);
 }
+
+#[test]
+fn without_loop_previous_at_start_stays_and_next_at_end_stops() {
+    let mut list = Playlist::new(tracks(&["a", "b", "c", "d"]));
+    assert!(!list.is_loop());
+    // a -> anterior -> a (se queda en la primera, lista para reiniciarla)
+    assert_eq!(list.previous().map(|t| t.0.as_os_str()), Some("a".as_ref()));
+    list.next_track();
+    list.next_track();
+    list.next_track();
+    assert_eq!(list.current().map(|t| t.0.as_os_str()), Some("d".as_ref()));
+    // d -> siguiente -> nada (no se mueve)
+    assert!(list.next_track().is_none());
+    assert_eq!(list.current().map(|t| t.0.as_os_str()), Some("d".as_ref()));
+}
+
+#[test]
+fn with_loop_both_edges_wrap_around() {
+    let mut list = Playlist::new(tracks(&["a", "b", "c", "d"]));
+    list.set_loop(true);
+    assert!(list.is_loop());
+    // a -> anterior -> d
+    assert_eq!(list.previous().map(|t| t.0.as_os_str()), Some("d".as_ref()));
+    // d -> siguiente -> a
+    assert_eq!(
+        list.next_track().map(|t| t.0.as_os_str()),
+        Some("a".as_ref())
+    );
+    // advance_after_finish también envuelve con bucle activo
+    list.next_track();
+    list.next_track();
+    list.next_track();
+    assert_eq!(
+        list.advance_after_finish().map(|t| t.0.as_os_str()),
+        Some("a".as_ref())
+    );
+    // Apagar el bucle restaura los bordes duros sin cambiar la pista actual
+    list.set_loop(false);
+    assert_eq!(list.current().map(|t| t.0.as_os_str()), Some("a".as_ref()));
+    assert_eq!(list.previous().map(|t| t.0.as_os_str()), Some("a".as_ref()));
+}

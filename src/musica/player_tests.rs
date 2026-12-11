@@ -56,8 +56,17 @@ fn loads_and_decodes_mp3_without_an_audio_output_device_and_ignores_renamed_trac
             .is_some_and(|track| track.0.ends_with("01-tone.mp3"))
     );
     assert!(
-        output.take(8192).any(|sample| sample != 0.0),
+        player.current_duration().is_some_and(|d| !d.is_zero()),
+        "la duración total debe conocerse al cargar"
+    );
+    let consumed: Vec<f32> = output.take(8192).collect();
+    assert!(
+        consumed.iter().any(|sample| *sample != 0.0),
         "the queued MP3 should produce decoded, non-silent samples"
+    );
+    assert!(
+        player.current_position().is_some_and(|p| !p.is_zero()),
+        "la posición debe avanzar al consumir muestras de la fuente"
     );
 
     fs::remove_dir_all(folder).unwrap();

@@ -8,6 +8,7 @@ pub struct Playlist {
     order: Vec<Track>,
     current: Option<usize>,
     random: bool,
+    loop_mode: bool,
 }
 
 impl Playlist {
@@ -19,6 +20,7 @@ impl Playlist {
             order: tracks,
             current,
             random: false,
+            loop_mode: false,
         }
     }
 
@@ -34,9 +36,15 @@ impl Playlist {
     pub fn is_random(&self) -> bool {
         self.random
     }
+    pub fn is_loop(&self) -> bool {
+        self.loop_mode
+    }
+    pub fn set_loop(&mut self, enabled: bool) {
+        self.loop_mode = enabled;
+    }
 
     pub fn next_track(&mut self) -> Option<&Track> {
-        let index = next_index(self.current, self.order.len())?;
+        let index = next_index(self.current, self.order.len(), self.loop_mode)?;
         self.current = Some(index);
         self.current()
     }
@@ -46,7 +54,7 @@ impl Playlist {
     }
 
     pub fn previous(&mut self) -> Option<&Track> {
-        let index = previous_index(self.current, self.order.len())?;
+        let index = previous_index(self.current, self.order.len(), self.loop_mode)?;
         self.current = Some(index);
         self.current()
     }
@@ -65,15 +73,29 @@ impl Playlist {
     }
 }
 
-fn next_index(current: Option<usize>, length: usize) -> Option<usize> {
-    let next = current? + 1;
-    (next < length).then_some(next)
+fn next_index(current: Option<usize>, length: usize, loop_mode: bool) -> Option<usize> {
+    let current = current.filter(|_| length > 0)?;
+    let next = current + 1;
+    if next < length {
+        Some(next)
+    } else if loop_mode {
+        Some(0)
+    } else {
+        None
+    }
 }
 
-fn previous_index(current: Option<usize>, length: usize) -> Option<usize> {
-    current
-        .filter(|_| length > 0)
-        .map(|index| index.saturating_sub(1))
+fn previous_index(current: Option<usize>, length: usize, loop_mode: bool) -> Option<usize> {
+    let current = current.filter(|_| length > 0)?;
+    if current > 0 {
+        Some(current - 1)
+    } else if loop_mode {
+        Some(length - 1)
+    } else {
+        // Sin bucle, anterior en la primera pista se queda y la
+        // reproduce desde el principio (comportamiento esperado).
+        Some(0)
+    }
 }
 
 fn queue_with_future(history: &[Track], tracks: &[Track], random: bool) -> Vec<Track> {

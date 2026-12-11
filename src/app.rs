@@ -1,4 +1,10 @@
-use std::{error::Error, io, sync::mpsc, time::Duration};
+use std::{
+    error::Error,
+    io,
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
@@ -50,10 +56,29 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         Some(other) => {
             print_help();
+            if looks_like_media_path(other) {
+                return Err(format!(
+                    "comando desconocido: {other}. Para reproducir usa 'music {other}' y para fondo 'wallpaper {other}'"
+                )
+                .into());
+            }
             return Err(format!("comando desconocido: {other}").into());
         }
     }
     Ok(())
+}
+
+fn looks_like_media_path(value: &str) -> bool {
+    if value.contains('\\') || value.contains('/') {
+        return true;
+    }
+    let ext = crate::formatos::extension_of(std::path::Path::new(value));
+    crate::formatos::is_audio_extension(&ext)
+        || [
+            "png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "mp4", "m4v", "mov", "webm",
+            "avi", "wmv",
+        ]
+        .contains(&ext.as_str())
 }
 
 fn run_bateria() -> Result<(), Box<dyn Error>> {
@@ -125,10 +150,22 @@ fn reject_extra_args(args: &mut impl Iterator<Item = String>) -> Result<(), io::
 }
 
 fn run_cancion_status(path: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let mut counter = String::new();
     let target = match path {
-        Some(value) => std::path::PathBuf::from(value),
-        None => match crate::musica::Player::read_now_playing() {
-            Some(current) => current,
+        Some(value) => PathBuf::from(value),
+        None => match crate::musica::Player::read_now_playing_state() {
+            Some(state) => {
+                if let Some(total) = state.duration_secs {
+                    counter = format!(
+                        " | {}",
+                        formato_contador(
+                            Duration::from_secs(state.position_secs),
+                            Duration::from_secs(total)
+                        )
+                    );
+                }
+                state.path
+            }
             None => {
                 println!("cancion-actual: ninguna");
                 return Ok(());
@@ -147,7 +184,7 @@ fn run_cancion_status(path: Option<&str>) -> Result<(), Box<dyn Error>> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| target.display().to_string());
-        println!("cancion-actual: {name} ({})", target.display());
+        println!("cancion-actual: {name} ({}){counter}", target.display());
     } else {
         let ext = crate::formatos::extension_of(&target);
         if crate::formatos::is_audio_extension(&ext) {
@@ -181,7 +218,9 @@ fn report_notices(player: &mut crate::musica::Player) {
 }
 
 fn control_loop(player: &mut crate::musica::Player) -> io::Result<()> {
-    println!("Comandos: play, pause, siguiente, anterior, aleatorio on|off, volume 0..200, quit");
+    println!(
+        "Comandos: play, pause, siguiente, anterior, bucle on|off, aleatorio on|off, volume 0..200, quit"
+    );
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         for line in io::stdin().lines() {
@@ -190,13 +229,35 @@ fn control_loop(player: &mut crate::musica::Player) -> io::Result<()> {
             }
         }
     });
+    let mut last_path: Option<PathBuf> = None;
+    let mut last_status_print: Option<Instant> = None;
     loop {
         player.advance_if_finished()?;
+        player.sync_now_playing_file();
         report_notices(player);
+        let current_path = player.current_track_path().map(PathBuf::from);
+        if current_path != last_path {
+            if current_path.is_some() {
+                print_status_line(player);
+                last_status_print = Some(Instant::now());
+            }
+            last_path = current_path;
+        } else if current_path.is_some()
+            && !player.is_paused()
+            && last_status_print.is_some_and(|at| at.elapsed() >= Duration::from_secs(10))
+        {
+            print_status_line(player);
+            last_status_print = Some(Instant::now());
+        }
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(Ok(line)) => {
                 if dispatch(player, &line)? {
                     return Ok(());
+                }
+                if player.current_track_path().is_some() {
+                    print_status_line(player);
+                    last_status_print = Some(Instant::now());
+                    last_path = player.current_track_path().map(PathBuf::from);
                 }
             }
             Ok(Err(error)) => return Err(error),
@@ -204,6 +265,46 @@ fn control_loop(player: &mut crate::musica::Player) -> io::Result<()> {
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
+}
+
+fn print_status_line(player: &crate::musica::Player) {
+    let Some(path) = player.current_track_path() else {
+        return;
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let counter = match (player.current_position(), player.current_duration()) {
+        (Some(position), Some(total)) => format!(" | {}", formato_contador(position, total)),
+        _ => String::new(),
+    };
+    println!("Ahora suena: {name}{counter}");
+}
+
+/// Contador `mm:ss/mm:ss`; si la duración llega a 100 minutos o más,
+/// pasa a `hh:mm:ss/hh:mm:ss` para que los minutos nunca desborden.
+fn formato_contador(position: Duration, total: Duration) -> String {
+    if total.as_secs() >= 6000 {
+        format!("{}/{}", formato_hms(position), formato_hms(total))
+    } else {
+        format!("{}/{}", formato_ms(position), formato_ms(total))
+    }
+}
+
+fn formato_ms(value: Duration) -> String {
+    let secs = value.as_secs();
+    format!("{:02}:{:02}", secs / 60, secs % 60)
+}
+
+fn formato_hms(value: Duration) -> String {
+    let secs = value.as_secs();
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
 }
 
 fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> {
@@ -220,7 +321,9 @@ fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> 
                 println!("Uso: siguiente");
                 return Ok(false);
             }
-            player.next_track()?;
+            if !player.next_track()? {
+                println!("no hay mas canciones que reproducir opciones: quit | bucle | anterior");
+            }
         }
         "anterior" | "previous" | "prev" => {
             if argument.is_some() || has_extra {
@@ -229,6 +332,16 @@ fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> 
             }
             player.previous()?;
         }
+        "bucle" if !has_extra => match argument {
+            Some("on") => player.set_loop(true),
+            Some("off") => player.set_loop(false),
+            None => {
+                let next = !player.is_loop();
+                player.set_loop(next);
+                println!("bucle: {}", if next { "activado" } else { "desactivado" });
+            }
+            _ => println!("Uso: bucle on|off"),
+        },
         "aleatorio" if !has_extra => match argument {
             Some("on") => player.set_shuffle(true)?,
             Some("off") => player.set_shuffle(false)?,
@@ -240,6 +353,7 @@ fn dispatch(player: &mut crate::musica::Player, line: &str) -> io::Result<bool> 
             }
         }
         "aleatorio" => println!("Uso: aleatorio on|off"),
+        "bucle" => println!("Uso: bucle on|off"),
         "volume" => println!("Uso: volume 0..200"),
         "quit" | "exit" if argument.is_none() => return Ok(true),
         "play" | "pause" | "quit" | "exit" => {
@@ -287,6 +401,26 @@ mod tests {
         assert_eq!(parse_volume(Some("200")).unwrap(), 200);
         assert!(parse_volume(Some("201")).is_err());
         assert!(parse_volume(Some("loud")).is_err());
+    }
+
+    #[test]
+    fn counter_format_switches_to_hours_at_100_minutes() {
+        assert_eq!(
+            formato_contador(Duration::from_secs(0), Duration::from_secs(154)),
+            "00:00/02:34"
+        );
+        assert_eq!(
+            formato_contador(Duration::from_secs(5999), Duration::from_secs(5999)),
+            "99:59/99:59"
+        );
+        assert_eq!(
+            formato_contador(Duration::from_secs(0), Duration::from_secs(6000)),
+            "00:00:00/01:40:00"
+        );
+        assert_eq!(
+            formato_contador(Duration::from_secs(3661), Duration::from_secs(7200)),
+            "01:01:01/02:00:00"
+        );
     }
 
     #[test]
