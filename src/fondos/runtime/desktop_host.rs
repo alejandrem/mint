@@ -7,9 +7,10 @@ use std::io;
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
+            COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
             WIN32_ERROR, WPARAM,
         },
+        Graphics::Gdi::CreateSolidBrush,
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, IsWindowVisible,
@@ -78,7 +79,42 @@ pub fn create_wallpaper_window() -> io::Result<HWND> {
     Ok(hwnd)
 }
 
+/// Ventana hija donde el reproductor dibuja el video, dentro de la host.
+/// Su tamaño/posición por modo lo fija el caller (ver modo::child_rect);
+/// puede desbordar al host (Fill/Center grande) y Windows la recorta al
+/// área cliente del padre. La clase ya quedó registrada por la host.
+pub fn create_video_child(
+    parent: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> io::Result<HWND> {
+    let class = wide(CLASS);
+    // SAFETY: sin punteros propios; pedir el handle del módulo del proceso.
+    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.map_err(to_io)?;
+    // SAFETY: `class` vive durante la llamada; `parent` es la host creada
+    // por create_wallpaper_window en este proceso e hilo.
+    #[rustfmt::skip]
+    let hwnd = unsafe {
+        CreateWindowExW(WS_EX_TOOLWINDOW, PCWSTR(class.as_ptr()), PCWSTR(class.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, x, y, width, height,
+            parent, None, instance, None)
+    };
+    if hwnd.0 == 0 {
+        return Err(io::Error::other(format!(
+            "CreateWindowExW no pudo crear la ventana hija del video: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    Ok(hwnd)
+}
+
 fn register_class(class: &[u16], instance: HINSTANCE) -> io::Result<()> {
+    // Fondo negro para las franjas fuera del rect del video (Fit/Center).
+    // El brush vive lo que vive la clase/proceso, a propósito: no se libera.
+    // SAFETY: CreateSolidBrush devuelve un HBRUSH nuevo de este proceso.
+    let background = unsafe { CreateSolidBrush(COLORREF(0)) };
     // SAFETY: `class` es un buffer del llamante que vive durante la
     // llamada y termina en nulo; window_proc es un puntero a función.
     let atom = unsafe {
@@ -86,6 +122,7 @@ fn register_class(class: &[u16], instance: HINSTANCE) -> io::Result<()> {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             lpszClassName: PCWSTR(class.as_ptr()),
+            hbrBackground: background,
             ..Default::default()
         })
     };

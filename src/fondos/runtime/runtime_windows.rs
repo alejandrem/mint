@@ -16,13 +16,14 @@ use windows::{
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
         },
         Media::MediaFoundation::{
-            IMFPMediaPlayer, MF_VERSION, MFP_OPTION_NONE, MFPCreateMediaPlayer, MFSTARTUP_FULL,
+            IMFPMediaPlayer, MEDIATYPE_Video, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_VERSION,
+            MFCreateSourceReaderFromURL, MFP_OPTION_NONE, MFPCreateMediaPlayer, MFSTARTUP_FULL,
             MFShutdown, MFStartup,
         },
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         UI::WindowsAndMessaging::{
-            DestroyWindow, DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW,
-            GetWindowRect, IsZoomed, KillTimer, MSG, SetTimer, WM_TIMER,
+            DestroyWindow, DispatchMessageW, GetClassNameW, GetClientRect, GetForegroundWindow,
+            GetMessageW, GetWindowRect, IsZoomed, KillTimer, MSG, SetTimer, WM_TIMER,
         },
     },
     core::PCWSTR,
@@ -91,7 +92,10 @@ fn play_inner(path: &Path) -> io::Result<()> {
     runtime_ipc::close_when_signaled(window);
     let video = wide_os(path);
     let failure = Arc::new(Mutex::new(wallpaper_callback::CallbackState::default()));
-    let player = create_player(&video, window, Arc::clone(&failure))?;
+    let mode = crate::fondos::load_mode();
+    let video_window = video_child_for_mode(path, window, mode)?;
+    let _video_window = WindowGuard(video_window);
+    let player = create_player(&video, video_window, Arc::clone(&failure))?;
     let _player = MediaPlayerGuard(player.clone());
     message_loop(window, &player, &failure, path)?;
     Ok(())
@@ -155,6 +159,67 @@ impl Drop for MediaPlayerGuard {
             let _ = self.0.Shutdown();
         }
     }
+}
+
+/// Crea la ventana hija del video con el rect que dicta el modo vigente.
+/// Si no se pueden conocer las dimensiones, la hija cubre todo el host
+/// (comportamiento histórico del renderer interno).
+fn video_child_for_mode(path: &Path, host: HWND, mode: crate::fondos::FitMode) -> io::Result<HWND> {
+    let mut client = RECT::default();
+    // SAFETY: `client` es una local válida para recibir el rect del host.
+    let _ = unsafe { GetClientRect(host, &mut client) };
+    let screen_w = (client.right - client.left).max(0) as u32;
+    let screen_h = (client.bottom - client.top).max(0) as u32;
+    let rect = match probe_video_dims(path) {
+        Some((video_w, video_h)) if video_w > 0 && video_h > 0 && screen_w > 0 && screen_h > 0 => {
+            crate::fondos::modo::child_rect(mode, video_w, video_h, screen_w, screen_h)
+        }
+        _ => crate::fondos::modo::Rect {
+            left: 0,
+            top: 0,
+            right: screen_w as i32,
+            bottom: screen_h as i32,
+        },
+    };
+    desktop_host::create_video_child(
+        host,
+        rect.left,
+        rect.top,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+    )
+}
+
+/// Sonda de dimensiones del primer stream de video con SourceReader.
+/// Solo lee el tipo nativo; no decodifica nada.
+fn probe_video_dims(path: &Path) -> Option<(u32, u32)> {
+    let wide = wide_os(path);
+    // SAFETY: `wide` vive durante la llamada que crea el reader.
+    let reader = unsafe {
+        MFCreateSourceReaderFromURL(
+            PCWSTR(wide.as_ptr()),
+            None::<&windows::Win32::Media::MediaFoundation::IMFAttributes>,
+        )
+    }
+    .ok()?;
+    for index in 0..16u32 {
+        // SAFETY: el reader es nuestro y sigue vivo durante la sonda.
+        let Ok(media_type) = (unsafe { reader.GetNativeMediaType(index, 0) }) else {
+            break;
+        };
+        // SAFETY: media_type es una interfaz MF recién recibida; solo se lee.
+        let major = unsafe { media_type.GetMajorType() }.ok()?;
+        if major != MEDIATYPE_Video {
+            continue;
+        }
+        // SAFETY: lectura de atributo sobre el media type recién recibido.
+        if let Ok(packed) = unsafe { media_type.GetUINT64(&MF_MT_FRAME_SIZE) } {
+            return Some(((packed >> 32) as u32, (packed & 0xffff_ffff) as u32));
+        }
+        let _ = MF_MT_MAJOR_TYPE;
+        return None;
+    }
+    None
 }
 
 fn create_player(
