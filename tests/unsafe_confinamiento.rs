@@ -1,18 +1,22 @@
 //! Auditoría automática de la superficie `unsafe` (issue #20):
 //! - Solo puede aparecer en `src/fondos/runtime/`, más las excepciones
 //!   documentadas (`src/fondos/windows.rs::set_static_image`, el lector de
-//!   batería en `src/miniconsultas/bateria` y el synth WinMM en
-//!   `src/musica/midi.rs`).
+//!   batería en `src/miniconsultas/bateria`, el synth WinMM en
+//!   `src/musica/midi.rs`, el reloj del sistema en
+//!   `src/miniconsultas/fecha_hora` y el cliente WinHTTP de
+//!   `src/miniconsultas/clima`).
 //! - Cada bloque `unsafe { ... }` mide como máximo 15 líneas.
 //! - Cada ocurrencia lleva un comentario `SAFETY:` (o doc `///`) cerca.
 
 use std::{fs, path::PathBuf};
 
 const MAX_UNSAFE_BLOCK_LINES: usize = 15;
-const ALLOWED_OUTSIDE_RUNTIME: [&str; 3] = [
+const ALLOWED_OUTSIDE_RUNTIME: [&str; 5] = [
     "src/fondos/windows.rs",
     "src/miniconsultas/bateria/mod.rs",
     "src/musica/midi.rs",
+    "src/miniconsultas/fecha_hora.rs",
+    "src/miniconsultas/clima.rs",
 ];
 
 fn rust_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
