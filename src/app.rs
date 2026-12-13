@@ -40,6 +40,34 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             reject_extra_args(&mut args)?;
             run_bateria()?;
         }
+        Some("hora") => {
+            reject_extra_args(&mut args)?;
+            let value = crate::miniconsultas::fecha_hora::ahora()?;
+            println!(
+                "{}",
+                crate::miniconsultas::fecha_hora::formatear_hora(&value)
+            );
+        }
+        Some("fecha") => {
+            reject_extra_args(&mut args)?;
+            let value = crate::miniconsultas::fecha_hora::ahora()?;
+            println!(
+                "{}",
+                crate::miniconsultas::fecha_hora::formatear_fecha(&value)
+            );
+        }
+        Some("fecha-hora" | "hora-fecha") => {
+            reject_extra_args(&mut args)?;
+            let value = crate::miniconsultas::fecha_hora::ahora()?;
+            println!(
+                "{}",
+                crate::miniconsultas::fecha_hora::formatear_ambas(&value)
+            );
+        }
+        Some("clima") => {
+            reject_extra_args(&mut args)?;
+            println!("{}", crate::miniconsultas::clima::consultar()?);
+        }
         Some("wallpaper-status") => {
             reject_extra_args(&mut args)?;
             run_wallpaper_status();

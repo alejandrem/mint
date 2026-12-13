@@ -16,6 +16,10 @@ COMANDOS:
     wallpaper-status                Mostrar persistencia y autostart del fondo
     cancion-status [archivo]        Mostrar la canción actual o validar un archivo
     bateria                         Mostrar nivel y estado de la batería
+    hora                            Mostrar la hora local (HH:MM:SS)
+    fecha                           Mostrar la fecha local (AAAA-MM-DD)
+    fecha-hora                      Mostrar fecha y hora local
+    clima                           Mostrar el clima actual (Open-Meteo)
 
     wallpaper-bat-<0..100>          Pausar el fondo en video a ese % sin CA
                                     (0 desactiva la pausa por batería)
@@ -42,6 +46,9 @@ mod tests {
             "restore-wallpaper",
             "wallpaper-status",
             "bateria",
+            "hora",
+            "fecha-hora",
+            "clima",
             "wallpaper-bat-<0..100>",
         ] {
             assert!(TEXTO.contains(command), "falta {command} en la ayuda");
