@@ -10,6 +10,8 @@ COMANDOS:
     music <carpeta-o-archivo>       Reproducir música local (recursivo, incluye MIDI)
     bucle on|off                    Repetir la lista al llegar al final (en el reproductor)
     wallpaper <imagen-o-video>      Poner imagen o video como fondo
+    wallpaper-stretch|fill|fit|center [video]
+                                    Modo del fondo en video (sin ruta lo guarda)
     restore-wallpaper               Detener el video y borrar su persistencia
     wallpaper-status                Mostrar persistencia y autostart del fondo
     cancion-status [archivo]        Mostrar la canción actual o validar un archivo
@@ -36,6 +38,7 @@ mod tests {
             "music",
             "bucle",
             "wallpaper",
+            "wallpaper-stretch",
             "restore-wallpaper",
             "wallpaper-status",
             "bateria",

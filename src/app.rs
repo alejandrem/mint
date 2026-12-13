@@ -21,6 +21,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             report_last_error_once();
             crate::fondos::apply(path)?;
         }
+        Some(command) if crate::fondos::FitMode::parse_command(command).is_some() => {
+            let mode = crate::fondos::FitMode::parse_command(command).expect("guard checked");
+            let path = args.next();
+            reject_extra_args(&mut args)?;
+            run_wallpaper_mode(mode, path.as_deref())?;
+        }
         Some("restore-wallpaper") => {
             reject_extra_args(&mut args)?;
             report_last_error_once();
@@ -96,6 +102,19 @@ fn report_last_error_once() {
     }
 }
 
+fn run_wallpaper_mode(
+    mode: crate::fondos::FitMode,
+    path: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    crate::fondos::save_mode(mode)?;
+    println!("Modo de fondo: {}", mode.name());
+    if let Some(path) = path {
+        report_last_error_once();
+        crate::fondos::apply(path)?;
+    }
+    Ok(())
+}
+
 fn run_wallpaper_status() {
     match crate::fondos::runtime::load_video_wallpaper() {
         Some(path) => println!("wallpaper-persistencia: {}", path.display()),
@@ -105,6 +124,7 @@ fn run_wallpaper_status() {
         Some(command) => println!("autostart: registrado ({command})"),
         None => println!("autostart: no registrado"),
     }
+    println!("modo: {}", crate::fondos::load_mode().name());
     match crate::fondos::runtime::read_paused_state() {
         Some((true, reason)) => println!("estado: pausado ({reason})"),
         Some((false, _)) => println!("estado: reproduciendo"),
